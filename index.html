@@ -2342,7 +2342,9 @@ document.addEventListener('click', e => {
       S = fresh(); sel.clear(); G.sel = {}; G.ord = {}; G.st = {}; save(); closeMenu();
       $$('.ans').forEach(i => i.value = ''); $$('.boxes').forEach(bx => { $('input', bx).value = ''; paintBoxes(bx); });
       $$('.fb').forEach(f => setFb(f, '', '')); $('#shg').classList.remove('go', 'arrive'); mapScrolled = false;
-      update(); window.scrollTo({ top: 0 }); toast('Progress erased.'); break;
+      update(); window.scrollTo({ top: 0 }); toast('Progress erased.');
+      setTimeout(() => { try { location.reload(); } catch (e) {} }, 700);   // 14 Dec: reload so the cover shows again, as for a new player
+      break;
     }
   }
 });
