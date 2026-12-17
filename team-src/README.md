@@ -12,27 +12,30 @@ Up to 4 players, each on their own phone, share a list of solved items. When one
 | `src/real.js` | Connects `core.js` to Firebase (anonymous sign-in and Cloud Firestore). Bundled into `../odyssea-team.js`. |
 | `src/fake.js` | Test double for Firestore, used by the tests only. |
 | `firestore.rules` | Security rules. Paste into Firebase console > Firestore > Rules and publish. |
-| `build.py` | Inserts the three blocks into a copy of the trail. |
+| `build.py` | Inserts (or replaces) the three blocks in the trail. |
 | `test_team.py` | Several headless phones against the test double, with the rules ported to Python. |
 | `admin-hash.txt` | SHA-256 of `odyssea-admin:` + the admin passcode. The passcode itself is not in this repository. |
 
 ## Build
 
+Team mode is built into `../index.html` as three marked blocks (`<!-- TEAM MODE head / entry / script -->`).
+Edit the files in `page/`, then put them back into the page:
+
 ```
 cd team-src
 npm install
 npm run bundle                          # writes ../odyssea-team.js (the Firebase code, loaded only for teams)
-python3 build.py ../index.html ../team.html
+python3 build.py ../index.html ../index.html
 ```
 
-`team.html` is the trail with team mode. `index.html` is the trail without it. Both use `cups/` and `poster/`;
-`team.html` also needs `odyssea-team.js` beside it.
+`build.py` replaces the three blocks if they are already there, so it is safe to run again. Edits to the rest of
+`index.html` can be made directly; leave the three blocks in place.
 
 ## Test
 
 ```
 npm run bundle:fake
-mkdir -p site && cp -r ../cups ../poster ../team.html ../odyssea-team.js dist/fake-team.js site/
+mkdir -p site && cp -r ../cups ../poster ../index.html ../odyssea-team.js dist/fake-team.js site/
 ODY_ADMIN_PASS=<the passcode> python3 test_team.py site
 ```
 

@@ -4,8 +4,8 @@ A puzzle trail for the Singapore History Gallery at the National Museum of Singa
 
 Play: https://kenmemorize-droid.github.io/national-museum-singapore-puzzle-hunt/
 
-The trail is a single page, `index.html`. It loads its cup fragments from `cups/` and its poster from `poster/`. Progress is saved in each player's browser (localStorage), so it stays on that phone only.
+The trail is one page, `index.html`. It loads its cup fragments from `cups/` and its poster from `poster/`. Progress is saved in each player's browser (localStorage), so it stays on that phone only.
 
-Team mode is on a separate test page, `team.html`: https://kenmemorize-droid.github.io/national-museum-singapore-puzzle-hunt/team.html. It needs `odyssea-team.js` beside it. Its source and build steps are in `team-src/`.
+It can be played solo or as a team of up to 4 phones. Team mode needs `odyssea-team.js` beside `index.html`; its source, security rules, build and tests are in `team-src/`. `team.html` only redirects to the main page.
 
 Beta. Built by Kenneth Tan.

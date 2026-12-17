@@ -112,7 +112,7 @@ def serve(root):
     threading.Thread(target=srv.serve_forever, daemon=True).start(); return srv.server_address[1]
 
 async def main():
-    port = serve(SITE); URL = f'http://127.0.0.1:{port}/team.html'
+    port = serve(SITE); URL = f'http://127.0.0.1:{port}/' + os.environ.get('ODY_PAGE', 'index.html')
     async with async_playwright() as pw:
         br = await pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
         errors = {}; requested = {}
