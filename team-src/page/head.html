@@ -1,0 +1,48 @@
+<!-- TEAM MODE head: start (17 Dec 2026) -->
+<style>
+/* Team mode: entry screen (Solo / Team) shown before the cover on a first visit */
+.te{display:none}
+html.entry-on,html.entry-on body{overflow:hidden}
+html.entry-on .te{display:block;position:fixed;inset:0;z-index:10000;overflow:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;padding:calc(env(safe-area-inset-top,0px) + 7vh) 24px calc(env(safe-area-inset-bottom,0px) + 32px);font-family:"Public Sans",Arial,sans-serif;color:#0d2233;background:linear-gradient(180deg,#eefaf8 0%,#c4ebec 30%,#79c6cd 64%,#23808c 100%)}
+.te-in{position:relative;width:100%;max-width:420px;margin:0 auto}
+.te h1{margin:0;font:400 clamp(36px,11vw,52px)/1.04 Marcellus,Georgia,serif;color:#0d2233}
+.te-sub{margin:12px 0 22px;font-size:18px;line-height:1.4;color:#23465a}
+.te-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:14px;background:rgba(255,255,255,.6)}
+.te-tabs button{height:48px;border:0;border-radius:11px;background:transparent;color:#23465a;font:600 17px/1 "Public Sans",Arial,sans-serif;cursor:pointer}
+.te-tabs button[aria-selected="true"]{background:#fffdf6;color:#0a4f5b;box-shadow:0 2px 8px rgba(3,30,40,.18)}
+.te-card{margin-top:14px;padding:18px 18px 20px;border-radius:16px;background:#fffdf6;box-shadow:0 6px 20px rgba(3,30,40,.18)}
+.te label{display:block;margin:14px 0 6px;font-size:14.5px;font-weight:600;color:#23465a}
+.te-card > label:first-child,.te-form > label:first-child{margin-top:0}
+.te input{display:block;width:100%;box-sizing:border-box;height:50px;padding:0 14px;border-radius:11px;border:1.5px solid #9fc9cf;background:#fff;color:#0d2233;font:500 17px/1.2 "Public Sans",Arial,sans-serif}
+.te input:focus{outline:3px solid #23808c;outline-offset:1px;border-color:#23808c}
+.te-go{display:block;width:100%;min-height:54px;margin-top:18px;border:0;border-radius:27px;background:#0a4f5b;color:#fffdf6;font:600 17px/1.2 "Public Sans",Arial,sans-serif;cursor:pointer}
+.te-go:disabled{opacity:.55;cursor:default}
+.te-go:focus-visible,.te-tabs button:focus-visible,.te-seg button:focus-visible,.te-x:focus-visible{outline:3px solid #0d2233;outline-offset:2px}
+.te-note{margin:0 0 14px;font-size:15px;line-height:1.45;color:#23465a}
+.te-seg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px}
+.te-seg button{min-height:46px;padding:6px 8px;border-radius:10px;border:1.5px solid #9fc9cf;background:#fff;color:#23465a;font:600 15px/1.2 "Public Sans",Arial,sans-serif;cursor:pointer}
+.te-seg button[aria-pressed="true"]{border-color:#0a4f5b;background:#e2f3f3;color:#0a4f5b}
+.te-fb{margin:12px 0 0;font-size:15px;line-height:1.4;color:#8a1c1c}
+.te-fb:not(:empty){padding:11px 14px;border-radius:12px;background:#fffdf6;box-shadow:0 2px 8px rgba(3,30,40,.14)}
+.te-fb.ok{color:#23465a}
+.te-k{margin:0;font-size:14.5px;font-weight:600;color:#23465a;text-align:center}
+.te-code{margin:6px 0 12px;font:400 clamp(30px,9.5vw,40px)/1.1 Marcellus,Georgia,serif;letter-spacing:.04em;color:#0a4f5b;text-align:center;-webkit-user-select:all;user-select:all;overflow-wrap:anywhere}
+.te-big{margin:6px 0 12px;font:400 clamp(26px,8vw,34px)/1.15 Marcellus,Georgia,serif;color:#0a4f5b;text-align:center;overflow-wrap:anywhere}
+.te-x{display:none;position:absolute;top:-6px;right:-8px;width:44px;height:44px;border:0;border-radius:50%;background:rgba(255,255,255,.6);color:#0d2233;font:400 24px/1 Arial,sans-serif;cursor:pointer}
+.te.late .te-x{display:block}
+.te.late #teTabSolo{display:none}
+.te.late .te-tabs{grid-template-columns:1fr}
+/* Team mode: a teammate has solved this */
+.tclr{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;margin-top:14px;padding:10px 12px;border:1px dashed var(--accent);border-radius:11px;font-size:14.5px;line-height:1.4;text-align:left}
+.tclr span{flex:1 1 170px;min-width:0;overflow-wrap:anywhere}
+.tclr .btn{flex:none}
+.tbar{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--hatch-bg);font-size:15px;line-height:1.4;text-align:left}
+.tbar span{flex:1 1 170px;min-width:0}
+.tbar .btn{flex:none}
+.stage-body > .tbar{margin-bottom:16px}
+.tcode{font-family:Marcellus,Georgia,serif;font-size:1.3em;letter-spacing:.04em;-webkit-user-select:all;user-select:all}
+#tPass .row{max-width:340px}
+#tSet h3:first-child{margin-top:14px}
+</style>
+<script>{ try { if (!localStorage.getItem('odyssea-player-v1')) document.documentElement.classList.add('entry-on'); } catch (e) {} }</script>
+<!-- TEAM MODE head: end -->

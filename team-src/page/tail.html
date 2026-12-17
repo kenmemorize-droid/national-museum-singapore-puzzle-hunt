@@ -1,0 +1,338 @@
+<!-- TEAM MODE script: start (17 Dec 2026) -->
+<script>
+/* ===== Team mode (17 Dec 2026) =====
+   Solo or Team is chosen on the entry screen before the cover. A team is up to 4 phones sharing one Firestore
+   document (teams/{code}); what is shared is the list of solved items, never part-progress.
+   When a teammate has solved something, the others see "Solved by <name> (<team>). Clear it" on that item.
+   Self-contained: it wraps solvePanel, solveLock, gSolve, artFound, renderZone, update, endHTML, setAdmin and
+   g4wrath, and changes nothing inside them. The Firebase code is in odyssea-team.js, loaded only for teams.
+   Player record: localStorage['odyssea-player-v1'] (kept through "Reset progress"). Cleared items: S.tc. */
+const TEAM = (() => {
+  const PKEY = 'odyssea-player-v1', AOK = 'odyssea-admin-ok';
+  const ADMIN_HASH = '__ADMIN_HASH__';
+  const CFG = { apiKey: 'AIzaSyBKxny_k9qoS6ftXcS8UihR2p8jJQpK0Pk', authDomain: 'national-museum-hunt.firebaseapp.com', projectId: 'national-museum-hunt',
+    storageBucket: 'national-museum-hunt.firebasestorage.app', messagingSenderId: '986472260368', appId: '1:986472260368:web:91de744d5cdc4d69227b95' };
+  const TOTAL = 58;
+  const html = document.documentElement;
+
+  /* ---------- the player record ---------- */
+  const freshP = () => ({ mode: '', name: '', code: '', team: '', uid: '', done: false, q: [], ts: {}, mem: [] });
+  function loadP() { try { const r = localStorage.getItem(PKEY); if (r) return Object.assign(freshP(), JSON.parse(r)); } catch (e) {} return freshP(); }
+  let P = loadP();
+  function saveP() { try { localStorage.setItem(PKEY, JSON.stringify(P)); } catch (e) {} }
+  const inTeam = () => P.mode === 'team';
+
+  /* ---------- item keys: p<panel id>, l<lock key>, g<zone>_<index>, a<zone> ---------- */
+  const SKEYS = i => STAGES[i].panels.map(id => 'p' + id).concat(['l' + STAGES[i].lock]);
+  const ZKEYS = n => zoneP(n).map((p, i) => 'g' + n + '_' + i).concat(n < 8 ? ['a' + n] : []);
+  const ALLKEYS = () => STAGES.flatMap((s, i) => SKEYS(i)).concat([1, 2, 3, 4, 5, 6, 7, 8].flatMap(ZKEYS));
+  const gk = k => k.slice(1).split('_').map(Number);
+  const mine = k => { const c = k[0], r = k.slice(1); return c === 'p' ? !!S.pearls[r] : c === 'l' ? !!S.locks[r] : c === 'a' ? !!S.art[r] : !!S.gp[r.replace('_', '-')]; };
+  const can = k => inTeam() && !!P.ts[k] && !mine(k);
+  // Is this item open to the player yet? "Clear it" never skips the trail's own order.
+  function openTo(k) {
+    const c = k[0], r = k.slice(1);
+    if (c === 'p') return isOpen(stageOf(+r));
+    if (c === 'l') { const i = STAGES.findIndex(s => s.lock === r); return isOpen(i) && (r === 'META' ? allPearls() : stageDone(i)); }
+    if (!S.end) return false;
+    if (c === 'a') return gReady(+r);
+    const a = gk(k), n = a[0], p = zoneP(n)[a[1]];
+    if (n === 8) return artCount() === 7;
+    if (n === 6 && S.art[6]) return false;
+    return !(p.after !== undefined && !S.gp[gkey(n, p.after)]);
+  }
+  const plain = t => { const d = document.createElement('i'); d.innerHTML = t; return d.textContent; };
+  function title(k) {
+    const c = k[0], r = k.slice(1);
+    if (c === 'p') return '“' + plain(PANELS[r].t) + '”';
+    if (c === 'l') return plain(LOCKS[r].n);
+    if (c === 'a') return 'the artefact in ' + MAPZ[r - 1].name;
+    const a = gk(k); return a[0] === 8 ? 'the last line' : '“' + plain(zoneP(a[0])[a[1]].t) + '”';
+  }
+
+  /* ---------- solving and clearing ---------- */
+  let clearing = null;   // the solver's name while a "Clear it" is running
+  function onSolved(k) {
+    if (clearing) { (S.tc = S.tc || {})[k] = clearing; save(); return; }
+    if (!inTeam()) return;
+    P.done = true;
+    if (!P.ts[k] && !P.q.includes(k)) P.q.push(k);
+    saveP(); flush();
+  }
+  const _sp = solvePanel; solvePanel = function (id) { const was = !!S.pearls[id]; _sp.apply(this, arguments); if (!was && S.pearls[id]) onSolved('p' + id); };
+  const _sl = solveLock; solveLock = function (key) { const was = !!S.locks[key]; _sl.apply(this, arguments); if (!was && S.locks[key]) onSolved('l' + key); };
+  const _gs = gSolve; gSolve = function (n, i) { const k = gkey(n, i), was = !!S.gp[k]; _gs.apply(this, arguments); if (!was && S.gp[k]) onSolved('g' + n + '_' + i); };
+  const _af = artFound; artFound = function (n) { const was = !!S.art[n]; _af.apply(this, arguments); if (!was && S.art[n]) onSolved('a' + n); };
+  // Wrath's take-over follows puzzle 1 of zone 4. Skip it if puzzle 2 has been cleared in the meantime.
+  const _gw = g4wrath; g4wrath = function () { if (S.gp['4-1']) return; return _gw.apply(this, arguments); };
+
+  function teamClear(k) {
+    if (!can(k) || !openTo(k)) return false;
+    const c = k[0], r = k.slice(1);
+    clearing = P.ts[k];
+    try {
+      if (c === 'p') { startClock(); solvePanel(+r); }
+      else if (c === 'l') { startClock(); const L = LOCKS[r];
+        if (L.type === 'dial') S.dial = L.a.split('').map(Number);
+        if (L.type === 'conn') S.connSolved = CONN.map(g => g.z);
+        solveLock(r); }
+      else if (c === 'a') { startGalleryClock(); artFound(+r); }
+      else { startGalleryClock(); const a = gk(k); gSolve(a[0], a[1]); }
+    } finally { clearing = null; }
+    if (!mine(k)) return false;
+    if (!P.done) { P.done = true; saveP(); refreshSet(); }
+    return true;
+  }
+  function clearAll(id) {
+    const keys = id[0] === 's' ? SKEYS(+id.slice(1)) : ZKEYS(+id.slice(1));
+    let did = 0;
+    for (let guard = 0; guard < 40; guard++) { const k = keys.find(x => can(x) && openTo(x)); if (!k || !teamClear(k)) break; did++; }
+    const left = keys.filter(can).length;
+    setTimeout(() => toast(did ? 'Cleared ' + did + ' from your team.' + (left ? ' ' + left + ' more to go.' : '') : 'Nothing here can be cleared yet.'), 80);
+  }
+
+  /* ---------- "Solved by … Clear it" rows and the per-zone bar ---------- */
+  const rowHTML = k => '<div class="tclr" data-tk="' + k + '"><span>Solved by <b>' + esc(P.ts[k]) + '</b> (' + esc(P.team) + ').</span><button class="btn ghost" type="button" data-tact="clear">Clear it</button></div>';
+  function setRow(host, k, want) {
+    if (!host) return;
+    const old = host.querySelector(':scope > .tclr');
+    if (!want) { if (old) old.remove(); return; }
+    const sig = k + '|' + P.ts[k] + '|' + P.team;
+    if (old && old.dataset.sig === sig) return;
+    if (old) old.remove();
+    host.insertAdjacentHTML('beforeend', rowHTML(k)); host.lastElementChild.dataset.sig = sig;
+  }
+  function setBar(host, id, n) {
+    if (!host) return;
+    const old = host.querySelector(':scope > .tbar');
+    if (n < 2) { if (old) old.remove(); return; }
+    const txt = 'Your team has solved ' + n + ' here that you have not.';
+    if (old) { old.firstElementChild.textContent = txt; return; }
+    const h = '<div class="tbar" data-tz="' + id + '"><span>' + txt + '</span><button class="btn" type="button" data-tact="clearall">Clear them all</button></div>';
+    const nav = host.querySelector(':scope > .z6-nav');
+    if (nav) nav.insertAdjacentHTML('afterend', h); else host.insertAdjacentHTML('afterbegin', h);
+  }
+  function decorate() {
+    ORDER.forEach(id => setRow($('.plinth[data-p="' + id + '"] .ask'), 'p' + id, can('p' + id)));
+    Object.keys(LOCKS).forEach(key => setRow($('#h-' + key + ' > .hbody'), 'l' + key, can('l' + key) && openTo('l' + key)));
+    $$('.gp[data-n][data-i]').forEach(c => { const k = 'g' + c.dataset.n + '_' + c.dataset.i;
+      setRow(c, k, can(k) && !c.classList.contains('done') && !$('.g4-shut', c) && !$('.z6-skip', c)); });
+    $$('.gp.art').forEach(c => { const n = c.dataset.n; setRow(c, 'a' + n, !!n && can('a' + n) && !c.classList.contains('found')); });
+    STAGES.forEach((st, i) => setBar($('#stage-' + i + ' .stage-body'), 's' + i, SKEYS(i).filter(can).length));
+    for (let n = 1; n <= 8; n++) setBar($('#gzb-' + n), 'z' + n, ZKEYS(n).filter(can).length);
+  }
+  const _rz = renderZone; renderZone = function () { _rz.apply(this, arguments); decorate(); };
+  const _up = update; update = function () { _up.apply(this, arguments); decorate(); };
+  const _eh = endHTML; endHTML = function () {
+    let h = _eh.apply(this, arguments); const n = Object.keys(S.tc || {}).length;
+    if (S.gp['8-0'] && (inTeam() || n)) h = h.replace('</dl>', (inTeam() ? '<div><dt>Team</dt><dd style="font-size:19px;overflow-wrap:anywhere">' + esc(P.team) + '</dd></div>' : '')
+      + '<div><dt>Cleared from team</dt><dd>' + n + ' of ' + TOTAL + '</dd></div></dl>');
+    return h;
+  };
+
+  /* ---------- the team's server ---------- */
+  let BE = null, beP = null, loads = 0, unsub = null, started = false, live = false, flushing = false, seen = false, retryT = 0;
+  const timed = (p, msec) => new Promise((res, rej) => { const t = setTimeout(() => rej(Object.assign(new Error('timeout'), { code: 'offline' })), msec);
+    Promise.resolve(p).then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); }); });
+  function backend() {
+    if (BE) return Promise.resolve(BE);
+    if (!beP) { const url = (window.__ODY_TEAM_JS__ || './odyssea-team.js') + (loads ? '?r=' + loads : ''); loads++;
+      beP = timed(import(url), 25000).then(m => (BE = m.connect(CFG)), e => { beP = null; throw Object.assign(new Error('load'), { code: 'offline', raw: String((e && e.message) || e) }); }); }
+    return beP;
+  }
+  function later() { clearTimeout(retryT); retryT = setTimeout(() => { if (!inTeam()) return; if (!started) startSync(); else flush(); }, 20000); }
+  function goSolo(msg) {
+    if (unsub) { try { unsub(); } catch (e) {} unsub = null; }
+    started = false; live = false; seen = false; clearTimeout(retryT);
+    P.mode = 'solo'; P.code = ''; P.team = ''; P.uid = ''; P.done = false; P.q = []; P.ts = {}; P.mem = []; saveP();
+    decorate(); refreshSet(); if (msg) toast(msg);
+  }
+  // This phone signed in as someone new (site data was cleared): take a seat in the team again.
+  function reseat(uid) {
+    return BE.join(P.code, P.name).catch(e => e.code === 'name_taken' ? BE.join(P.code, P.name.slice(0, 18) + ' 2') : Promise.reject(e))
+      .then(r => { P.uid = r.uid || uid; P.name = r.player; saveP(); });
+  }
+  function startSync() {
+    if (!inTeam() || started) return;
+    started = true;
+    backend().then(be => be.init()).then(uid => uid !== P.uid ? reseat(uid) : null).then(() => {
+      if (!inTeam()) return;
+      unsub = BE.listen(P.code, onState); flush();
+    }).catch(e => {
+      started = false; live = false; refreshSet();
+      if (e && (e.code === 'team_full' || e.code === 'team_not_found')) goSolo('Your team could not be found again. You are playing solo now.'); else later();
+    });
+  }
+  function onState(st, err) {
+    if (st === undefined) {            // the listener failed; open it again in a while
+      live = false; if (unsub) { try { unsub(); } catch (e) {} unsub = null; } started = false; refreshSet(); later(); return;
+    }
+    if (st === null) { goSolo('That team no longer exists. You are playing solo now.'); return; }
+    if (!st.members.some(m => m.uid === P.uid)) { goSolo('You are no longer in that team. You are playing solo now.'); return; }
+    const news = Object.keys(st.solves).filter(k => !P.ts[k] && st.solves[k].uid !== P.uid);
+    const ts = {}; Object.keys(st.solves).forEach(k => { ts[k] = st.solves[k].name; });
+    P.ts = ts; P.team = st.team; P.mem = st.members.map(m => ({ name: m.name, leader: m.leader, me: m.uid === P.uid })); saveP();
+    live = true; decorate(); refreshSet();
+    if (seen && news.length && !html.classList.contains('cover-on') && !html.classList.contains('entry-on'))
+      toast(news.length === 1 ? st.solves[news[0]].name + ' solved ' + title(news[0]) + '.' : 'Your team solved ' + news.length + ' more.');
+    seen = true; flush();
+  }
+  function flush() {
+    if (!inTeam() || !P.q.length || flushing) return;
+    if (!BE || !started) { startSync(); return; }
+    flushing = true; const keys = P.q.slice();
+    BE.push(P.code, keys).then(() => { flushing = false; P.q = P.q.filter(k => !keys.includes(k)); saveP(); refreshSet(); if (P.q.length) flush(); },
+      e => { flushing = false; refreshSet();
+        if (e.code === 'team_not_found') goSolo('That team no longer exists. You are playing solo now.');
+        else if (e.code === 'not_member') goSolo('You are no longer in that team. You are playing solo now.');
+        else later(); });
+  }
+  window.addEventListener('online', () => { if (!inTeam()) return; if (!started) startSync(); else flush(); });
+
+  /* ---------- the entry screen ---------- */
+  const MSG = { team_name_required: 'Give your team a name.', player_name_required: 'Type your name.',
+    bad_code: 'That code does not look right. A code looks like TURTLE-1234.', team_not_found: 'No team has that code. Check it with your team leader.',
+    team_full: 'That team already has 4 players.', name_taken: 'Someone in that team already uses that name. Add an initial.',
+    offline: 'Could not reach the team server. Check your connection and try again, or play solo.',
+    anon_off: 'Team play is not switched on yet (anonymous sign-in is off in Firebase).',
+    bad_domain: 'Team play is not allowed from this web address yet (add it to Firebase’s authorised domains).',
+    denied: 'The team server refused that (permission denied). The security rules may not be published yet.' };
+  const say = e => MSG[e && e.code] || 'Something went wrong (' + ((e && (e.raw || e.code || e.message)) || 'unknown') + '). Try again.';
+  const tidy = (s, max) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, max).trim();
+  let late = false, busy = false;
+  function eFb(m, ok) { const f = $('#teFb'); f.textContent = m || ''; f.classList.toggle('ok', !!ok); }
+  function eBusy(on, btn, label) { busy = on; $$('#tEntry .te-go').forEach(b => { b.disabled = on; }); if (btn) { if (on) { btn.dataset.lab = btn.textContent; btn.textContent = label; } else if (btn.dataset.lab) btn.textContent = btn.dataset.lab; } }
+  function eTab(v) {
+    $('#teTabSolo').setAttribute('aria-selected', String(v === 'solo')); $('#teTabTeam').setAttribute('aria-selected', String(v === 'team'));
+    $('#tePaneSolo').hidden = v !== 'solo'; $('#tePaneTeam').hidden = v !== 'team'; eFb('');
+  }
+  function eSeg(v) {
+    $$('#tEntry .te-seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+    $('#teCreate').hidden = v !== 'create'; $('#teJoin').hidden = v !== 'join'; eFb('');
+  }
+  function entryOpen(isLate) {
+    late = !!isLate; $('#tEntry').classList.toggle('late', late);
+    $('#teMain').hidden = false; $('#teDone').hidden = true; $('#teSub').textContent = late ? 'Play as a team' : 'How are you playing today?';
+    ['#teSoloName', '#teLeadName', '#teJoinName'].forEach(s => { if (!$(s).value) $(s).value = P.name || ''; });
+    eTab(late ? 'team' : 'solo'); eSeg('create'); html.classList.add('entry-on'); $('#tEntry').scrollTop = 0;
+  }
+  function entryClose() { html.classList.remove('entry-on'); decorate(); refreshSet(); }
+  function entryDone(k, big, note, isCode) {
+    $('#teMain').hidden = true; $('#teDone').hidden = false; $('#teSub').textContent = '';
+    $('#teDoneK').textContent = k; const b = $('#teDoneBig'); b.textContent = big; b.className = isCode ? 'te-code' : 'te-big'; $('#teDoneNote').textContent = note;
+    $('#tEntry').scrollTop = 0; $('#teDone .te-go').focus();
+  }
+  function seat(r, leader) {   // this phone now plays in a team
+    const have = ALLKEYS().filter(mine);
+    P = Object.assign(freshP(), { mode: 'team', name: r.player, code: r.code, team: r.team, uid: r.uid, done: have.length > 0, q: have, mem: [{ name: r.player, leader: !!leader, me: true }] });
+    saveP(); started = false; seen = false; startSync();
+  }
+  function goSoloName(btn) {
+    const name = tidy($('#teSoloName').value, 20);
+    if (!name) { eFb(MSG.player_name_required); $('#teSoloName').focus(); return; }
+    P = Object.assign(freshP(), { mode: 'solo', name: name }); saveP(); entryClose();
+  }
+  function goCreate(btn) {
+    const team = tidy($('#teTeamName').value, 30), name = tidy($('#teLeadName').value, 20);
+    if (!team) { eFb(MSG.team_name_required); $('#teTeamName').focus(); return; }
+    if (!name) { eFb(MSG.player_name_required); $('#teLeadName').focus(); return; }
+    eFb('Setting up your team…', true); eBusy(true, btn, 'Creating…');
+    backend().then(be => timed(be.create(team, name), 25000)).then(r => {
+      eBusy(false, btn); eFb(''); seat(r, true);
+      entryDone('Your team code', r.code, 'Share this code with up to 3 teammates. On their phones they choose Team, then Join a team. You can find it again in Settings.', true);
+    }, e => { eBusy(false, btn); eFb(say(e)); });
+  }
+  function goJoin(btn) {
+    const code = $('#teCode').value, name = tidy($('#teJoinName').value, 20);
+    if (!tidy(code, 16)) { eFb('Type the team code.'); $('#teCode').focus(); return; }
+    if (!name) { eFb(MSG.player_name_required); $('#teJoinName').focus(); return; }
+    eFb('Looking for your team…', true); eBusy(true, btn, 'Joining…');
+    backend().then(be => timed(be.join(code, name), 25000)).then(r => {
+      eBusy(false, btn); eFb(''); seat(r, false);
+      entryDone('You are in', r.team, 'You are playing as ' + r.player + '. When a teammate solves a puzzle, you will see “Clear it” beside it.', false);
+    }, e => { eBusy(false, btn); eFb(say(e)); });
+  }
+
+  /* ---------- Settings: player, team, passcode ---------- */
+  function refreshSet() {
+    const el = $('#tSet'); if (!el) return;
+    let h;
+    if (inTeam()) {
+      const mem = P.mem.map(m => esc(m.name) + (m.leader ? ' (leader)' : '')).join(', ');
+      const status = P.q.length ? P.q.length + (P.q.length === 1 ? ' solve is' : ' solves are') + ' waiting to be sent. ' + (P.q.length === 1 ? 'It goes' : 'They go') + ' when this phone is online.'
+        : live ? 'Connected. Your solves are shared with your team.' : 'Connecting to your team…';
+      h = '<h3>Your team</h3><p><b>' + esc(P.team) + '</b><br>Team code <b class="tcode">' + esc(P.code) + '</b></p>'
+        + (mem ? '<p class="small">' + mem + ' · ' + P.mem.length + ' of 4</p>' : '')
+        + '<p class="small">You are ' + esc(P.name) + '. ' + status + '</p>'
+        + (P.done ? '' : '<p><button class="btn ghost" type="button" data-tact="leave">Leave this team</button></p>');
+    } else {
+      h = '<h3>Player</h3><p>Playing solo' + (P.name ? ' as <b>' + esc(P.name) + '</b>' : '') + '.</p>'
+        + '<p><button class="btn ghost" type="button" data-tact="toteam">Play as a team</button></p>';
+    }
+    el.innerHTML = h + '<p class="fb" id="tSetFb" aria-live="polite"></p><p><button class="btn ghost adm-only" type="button" data-tact="forget">Forget this player (admin)</button></p>';
+  }
+  function leave(b) {
+    if (b.dataset.arm !== '1') { b.dataset.arm = '1'; b.textContent = 'Tap again to leave'; setTimeout(() => { if (b.isConnected) { b.dataset.arm = ''; b.textContent = 'Leave this team'; } }, 4000); return; }
+    b.disabled = true;
+    backend().then(be => timed(be.leave(P.code), 20000)).then(() => goSolo('You have left the team.'), e => { b.disabled = false; const f = $('#tSetFb'); if (f) setFb(f, say(e), 'bad'); });
+  }
+  function forget() {   // admin: start again as a new player (for testing the entry screen)
+    const wipe = () => { try { localStorage.removeItem(PKEY); } catch (e) {} location.reload(); };
+    if (inTeam() && BE) timed(BE.leave(P.code), 6000).then(wipe, wipe); else wipe();
+  }
+
+  /* ---------- admin passcode ---------- */
+  const admOk = () => { try { return localStorage.getItem(AOK) === ADMIN_HASH; } catch (e) { return false; } };
+  async function sha(s) {
+    if (!(window.crypto && crypto.subtle)) return '';
+    const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('odyssea-admin:' + s));
+    return Array.from(new Uint8Array(d)).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  function askPass() { openMenu(); const b = $('#tPass'); b.hidden = false; setFb($('.fb', b), '', ''); setTimeout(() => { toast('Enter the admin passcode.'); b.scrollIntoView({ block: 'center' }); }, 0); }
+  const _sa = setAdmin; setAdmin = function (v) { if (v && !admOk()) { askPass(); return; } _sa(v); refreshSet(); };
+  function tryPass() {
+    const inp = $('#tPassIn'), fb = $('#tPass .fb');
+    sha(inp.value).then(h => {
+      if (h && h === ADMIN_HASH) { try { localStorage.setItem(AOK, h); } catch (e) {} inp.value = ''; $('#tPass').hidden = true; _sa(true); refreshSet(); toast('Admin mode on'); }
+      else { setFb(fb, h ? 'Wrong passcode.' : 'This browser cannot check the passcode here.', 'bad'); shakeEl(inp); }
+    });
+  }
+
+  /* ---------- clicks ---------- */
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-tact]'); if (!b) return;
+    switch (b.dataset.tact) {
+      case 'clear': { const row = b.closest('.tclr'), k = row && row.dataset.tk; if (k && !teamClear(k)) decorate(); break; }
+      case 'clearall': clearAll(b.closest('.tbar').dataset.tz); break;
+      case 'tab': if (!busy) eTab(b.dataset.v); break;
+      case 'seg': if (!busy) eSeg(b.dataset.v); break;
+      case 'solo': goSoloName(b); break;
+      case 'create': if (!busy) goCreate(b); break;
+      case 'join': if (!busy) goJoin(b); break;
+      case 'edone': entryClose(); break;
+      case 'eclose': if (!busy) entryClose(); break;
+      case 'toteam': closeMenu(); entryOpen(true); break;
+      case 'leave': leave(b); break;
+      case 'forget': forget(); break;
+      case 'pass': tryPass(); break;
+    }
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || !e.target.closest) return;
+    if (e.target.id === 'tPassIn') { tryPass(); return; }
+    const pane = e.target.closest('#tePaneSolo, #teCreate, #teJoin'); if (!pane || busy) return;
+    const go = pane.querySelector('.te-go'); if (go) go.click();
+  });
+
+  /* ---------- start ---------- */
+  { $('#sheetBack .sheet-head').insertAdjacentHTML('afterend', '<div id="tSet"></div>');
+    $('#admSec').insertAdjacentHTML('beforebegin', '<div id="tPass" hidden><h3>Admin</h3><p class="small">Enter the admin passcode.</p><div class="row"><input class="ans" id="tPassIn" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="Admin passcode"><button class="btn" type="button" data-tact="pass">Unlock</button></div><p class="fb" aria-live="polite"></p></div>');
+    $('#resetBtn').classList.add('adm-only'); }
+  if (ADM && !admOk()) { _sa(false); if (location.hash === '#admin') askPass(); }
+  if (!P.mode) entryOpen(false);
+  refreshSet(); decorate(); startSync();
+
+  return { get player() { return JSON.parse(JSON.stringify(P)); }, decorate, clear: teamClear, clearAll, keys: ALLKEYS, status: () => ({ live, started, queued: P.q.slice() }) };
+})();
+</script>
+<!-- TEAM MODE script: end -->

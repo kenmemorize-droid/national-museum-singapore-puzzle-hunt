@@ -1,0 +1,12 @@
+{
+  "name": "odyssea-team",
+  "private": true,
+  "description": "Team mode for Singapore Odyssea: Firebase backend bundle and test double",
+  "scripts": {
+    "bundle": "esbuild src/real.js --bundle --format=esm --minify --target=es2019 --outfile=../odyssea-team.js",
+    "bundle:fake": "esbuild src/fake.js --bundle --format=esm --target=es2019 --outfile=dist/fake-team.js",
+    "types": "tsc -p tsconfig.json"
+  },
+  "dependencies": { "firebase": "13.5.1" },
+  "devDependencies": { "esbuild": "^0.28.0", "typescript": "^7.0.0" }
+}

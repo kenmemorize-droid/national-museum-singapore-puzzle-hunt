@@ -1,0 +1,48 @@
+<!-- TEAM MODE entry: start (17 Dec 2026) -->
+<div class="te" id="tEntry" role="dialog" aria-modal="true" aria-labelledby="teTitle">
+  <div class="te-in">
+    <button class="te-x" type="button" data-tact="eclose" aria-label="Close">×</button>
+    <h1 id="teTitle">Singapore Odyssea</h1>
+    <p class="te-sub" id="teSub">How are you playing today?</p>
+    <div id="teMain">
+      <div class="te-tabs" role="tablist">
+        <button type="button" role="tab" id="teTabSolo" aria-selected="true" aria-controls="tePaneSolo" data-tact="tab" data-v="solo">Solo</button>
+        <button type="button" role="tab" id="teTabTeam" aria-selected="false" aria-controls="tePaneTeam" data-tact="tab" data-v="team">Team</button>
+      </div>
+      <div class="te-card" id="tePaneSolo" role="tabpanel" aria-labelledby="teTabSolo">
+        <label for="teSoloName">Your name</label>
+        <input id="teSoloName" maxlength="20" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="go">
+        <button class="te-go" type="button" data-tact="solo">Play solo</button>
+      </div>
+      <div class="te-card" id="tePaneTeam" role="tabpanel" aria-labelledby="teTabTeam" hidden>
+        <p class="te-note">Up to 4 players, each on their own phone. When one of you solves a puzzle, the others can clear it with a tap.</p>
+        <div class="te-seg">
+          <button type="button" data-tact="seg" data-v="create" aria-pressed="true">Create a team</button>
+          <button type="button" data-tact="seg" data-v="join" aria-pressed="false">Join a team</button>
+        </div>
+        <div class="te-form" id="teCreate">
+          <label for="teTeamName">Team name</label>
+          <input id="teTeamName" maxlength="30" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="next">
+          <label for="teLeadName">Your name</label>
+          <input id="teLeadName" maxlength="20" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="go">
+          <button class="te-go" type="button" data-tact="create">Create team</button>
+        </div>
+        <div class="te-form" id="teJoin" hidden>
+          <label for="teCode">Team code</label>
+          <input id="teCode" maxlength="16" placeholder="TURTLE-1234" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="next">
+          <label for="teJoinName">Your name</label>
+          <input id="teJoinName" maxlength="20" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="go">
+          <button class="te-go" type="button" data-tact="join">Join team</button>
+        </div>
+      </div>
+      <p class="te-fb" id="teFb" aria-live="polite"></p>
+    </div>
+    <div class="te-card" id="teDone" hidden>
+      <p class="te-k" id="teDoneK"></p>
+      <p class="te-code" id="teDoneBig"></p>
+      <p class="te-note" id="teDoneNote" style="text-align:center;margin-bottom:0"></p>
+      <button class="te-go" type="button" data-tact="edone">Continue</button>
+    </div>
+  </div>
+</div>
+<!-- TEAM MODE entry: end -->

@@ -1,0 +1,78 @@
+rules_version = '2';
+
+// Singapore Odyssea: team mode.
+// One document per team, at teams/{code}. Every phone signs in anonymously.
+//   name     the team's name
+//   leader   uid of the player who created the team
+//   created  server time
+//   members  { <uid>: { name, at } }      up to 4
+//   solves   { <item>: { by, at } }       only ever added to
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /teams/{code} {
+
+      function signedIn() { return request.auth != null; }
+      function me()       { return request.auth.uid; }
+      function before()   { return resource.data; }
+      function after()    { return request.resource.data; }
+      function isMember() { return signedIn() && me() in before().members; }
+      function goodName(n, max) { return n is string && n.size() >= 1 && n.size() <= max; }
+
+      // Which top-level fields this write touches, and which members it touches.
+      function touched()        { return after().diff(before()).affectedKeys(); }
+      function membersTouched() { return after().members.diff(before().members).affectedKeys(); }
+
+      // Join: add yourself, and only yourself, while the team has room.
+      function joining() {
+        return touched().hasOnly(['members'])
+          && !(me() in before().members)
+          && me() in after().members
+          && membersTouched().hasOnly([me()])
+          && after().members.size() <= 4
+          && goodName(after().members[me()].name, 20);
+      }
+
+      // Solve: a member adds new items. Nothing already there is changed or removed.
+      function solving() {
+        return isMember()
+          && touched().hasOnly(['solves'])
+          && after().solves.diff(before().solves).removedKeys().size() == 0
+          && after().solves.diff(before().solves).changedKeys().size() == 0
+          && after().solves.size() <= 100;
+      }
+
+      // Leave: remove yourself, and only yourself. If the leader goes, the lead
+      // must pass to someone who is still in the team.
+      function leaving() {
+        return isMember()
+          && touched().hasOnly(['members', 'leader'])
+          && !(me() in after().members)
+          && membersTouched().hasOnly([me()])
+          && (after().members.size() == 0 || after().leader in after().members);
+      }
+
+      // Read one team by its code. No listing, so codes cannot be harvested.
+      allow get:  if signedIn();
+      allow list: if false;
+
+      // Create: the creator is the leader and the only member; nothing solved yet.
+      allow create: if signedIn()
+        && code.matches('^[A-Z]{3,8}-[0-9]{4}$')
+        && after().keys().hasOnly(['name', 'leader', 'created', 'members', 'solves'])
+        && goodName(after().name, 30)
+        && after().leader == me()
+        && after().members.size() == 1
+        && me() in after().members
+        && goodName(after().members[me()].name, 20)
+        && after().solves.size() == 0;
+
+      allow update: if signedIn() && (joining() || solving() || leaving());
+
+      // Delete: only the last member of a team that has solved nothing.
+      allow delete: if isMember()
+        && before().members.size() == 1
+        && before().solves.size() == 0;
+    }
+  }
+}
