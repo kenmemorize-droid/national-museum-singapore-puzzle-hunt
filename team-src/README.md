@@ -55,3 +55,9 @@ Needs Python Playwright and Chrome at `/usr/bin/google-chrome`. The tests never 
 - The player record is `localStorage['odyssea-player-v1']` and survives "Reset progress". Cleared items are in `S.tc`.
 - Admin mode needs the passcode. This keeps casual players out; it is a page-only lock and does not stop someone
   with developer tools.
+
+## Keeping the page in step with the artifact
+
+`index.html` here is the claude.ai artifact's `index.html` plus the three team blocks, and nothing else. When a newer
+`index.html` is copied over from the artifact, run `python3 team-src/build.py index.html index.html` before pushing,
+or team mode disappears from the live page. The artifact does not carry team mode: its pages cannot call Firebase.
