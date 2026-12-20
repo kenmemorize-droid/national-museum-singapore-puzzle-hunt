@@ -1,0 +1,24 @@
+<!-- GALLERY LOCK stubs: start (20 Dec 2026) -->
+<script>
+/* The History Gallery's code is not in this page. It is in gallery.bin (version __GALLERY_SHA__), encrypted, and is
+   opened with a gallery code (see the GALLERY LOCK part of the team script). Until then these stand in for the names
+   the rest of the trail calls. They are properties of window, so the gallery's own declarations replace them. */
+(() => {
+  const w = window, gp = () => (w.S && w.S.gp) || {}, art = () => (w.S && w.S.art) || {};
+  w.__GALLERY__ = { state: 'locked', sha: '__GALLERY_SHA__' };
+  // A zone's puzzles, as far as this phone's saved progress shows them.
+  const zn = n => { let m = -1; Object.keys(gp()).forEach(k => { const a = k.split('-'); if (+a[0] === n && +a[1] > m) m = +a[1]; }); return Math.max(m + 1, 1); };
+  const none = () => {};
+  Object.assign(w, {
+    G: { sel: {}, ord: {}, st: {}, shuf: {} }, KIND: {}, S5: { attach: none, check: none, NODE: {} }, SLIDEID: [],
+    gkey: (n, i) => n + '-' + i,
+    zoneP: n => Array.from({ length: zn(n) }, () => ({})),
+    gSolved: n => Object.keys(gp()).filter(k => +k.split('-')[0] === n && gp()[k]).length,
+    artCount: () => Object.keys(art()).filter(k => art()[k]).length,
+    renderZone: none, gSolve: none, gCheck: none, artCheck: none, artFound: none, playFinale: none, finNext: none,
+    returnPearl: none, shareOpen: none, shareClose: none, shareSave: none, shareSend: none, silTap: none, g8Open: none,
+    gst: () => ({}), slideNew: () => ({}), slideWhole: () => false
+  });
+})();
+</script>
+<!-- GALLERY LOCK stubs: end -->

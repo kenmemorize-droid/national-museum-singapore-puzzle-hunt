@@ -7,8 +7,72 @@ rules_version = '2';
 //   created  server time
 //   members  { <uid>: { name, at } }      up to 4
 //   solves   { <item>: { by, at } }       only ever added to
+//   pass     the team's gallery code (20 Dec 2026)
+//
+// Gallery codes (20 Dec 2026). The History Gallery's code is encrypted in gallery.bin; its key is in vault/gallery.
+//   codes/{CODE}    made by the owner: { made, by, note? }; first use adds { team, first, uids }
+//                   team '' = a solo phone (1 phone); a team code = up to 4 of that team's phones; 30 days from first
+//   passes/{uid}    { code }: the code this phone uses
+//   vault/gallery   { k }: the key, for phones whose code is still running, and for the owner
+//   admins/{uid}    the owner's Google account(s); set by hand in the Firebase console
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function isAdmin() { return request.auth != null && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    function running(c) { return c.first != null && request.time < c.first + duration.value(30, 'd'); }
+
+    match /admins/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    match /vault/{name} {
+      allow get: if isAdmin() || (request.auth != null
+        && running(get(/databases/$(database)/documents/codes/$(get(/databases/$(database)/documents/passes/$(request.auth.uid)).data.code)).data));
+      allow list: if false;
+      allow write: if isAdmin() && name == 'gallery' && request.resource.data.keys().hasOnly(['k']) && request.resource.data.k is string;
+    }
+
+    match /passes/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, delete: if false;
+      // A phone records the code it uses, in the same commit that adds it to that code.
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['code'])
+        && request.auth.uid in getAfter(/databases/$(database)/documents/codes/$(request.resource.data.code)).data.get('uids', []);
+    }
+
+    match /codes/{c} {
+      function me()     { return request.auth.uid; }
+      function before() { return resource.data; }
+      function after()  { return request.resource.data; }
+      function inTeam(t) { return t == '' || me() in get(/databases/$(database)/documents/teams/$(t)).data.members; }
+
+      // First use: ties the code to a team (or to this phone alone) and starts its 30 days.
+      function firstUse() {
+        return before().get('first', null) == null
+          && after().diff(before()).affectedKeys().hasOnly(['team', 'first', 'uids'])
+          && after().first == request.time
+          && after().uids == [me()]
+          && after().team is string && inTeam(after().team);
+      }
+      // Another phone of the same team, while the code runs: adds itself, up to 4 (1 for a solo code).
+      function addPhone() {
+        return running(before())
+          && after().diff(before()).affectedKeys().hasOnly(['uids'])
+          && !(me() in before().uids)
+          && after().uids == before().uids.concat([me()])
+          && after().uids.size() <= (before().team == '' ? 1 : 4)
+          && before().team != '' && inTeam(before().team);
+      }
+
+      allow get: if request.auth != null;      // codes are random (32^8); only the owner may list them
+      allow list: if isAdmin();
+      allow create: if isAdmin() && c.matches('^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$')
+        && after().keys().hasOnly(['made', 'by', 'note']) && after().by == request.auth.uid && after().made == request.time;
+      allow update: if request.auth != null && (firstUse() || addPhone());
+      allow delete: if isAdmin();
+    }
 
     match /teams/{code} {
 
@@ -52,6 +116,13 @@ service cloud.firestore {
           && (after().members.size() == 0 || after().leader in after().members);
       }
 
+      // Gallery code: a member records the code that the team now uses. The code must be tied to this team.
+      function passing() {
+        return isMember()
+          && touched().hasOnly(['pass'])
+          && getAfter(/databases/$(database)/documents/codes/$(after().pass)).data.get('team', '') == code;
+      }
+
       // Read one team by its code. No listing, so codes cannot be harvested.
       allow get:  if signedIn();
       allow list: if false;
@@ -67,7 +138,7 @@ service cloud.firestore {
         && goodName(after().members[me()].name, 20)
         && after().solves.size() == 0;
 
-      allow update: if signedIn() && (joining() || solving() || leaving());
+      allow update: if signedIn() && (joining() || solving() || leaving() || passing());
 
       // Delete: only the last member of a team that has solved nothing.
       allow delete: if isMember()

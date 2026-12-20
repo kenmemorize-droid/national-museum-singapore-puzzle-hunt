@@ -33,13 +33,21 @@ html.entry-on .te{display:block;position:fixed;inset:0;z-index:10000;overflow:au
 .te.late #teTabSolo{display:none}
 .te.late .te-tabs{grid-template-columns:1fr}
 /* Team mode: a teammate has solved this */
-.tclr{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;margin-top:14px;padding:10px 12px;border:1px dashed var(--accent);border-radius:11px;font-size:14.5px;line-height:1.4;text-align:left}
-.tclr span{flex:1 1 170px;min-width:0;overflow-wrap:anywhere}
-.tclr .btn{flex:none}
-.tbar{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--hatch-bg);font-size:15px;line-height:1.4;text-align:left}
-.tbar span{flex:1 1 170px;min-width:0}
-.tbar .btn{flex:none}
-.stage-body > .tbar{margin-bottom:16px}
+.gate-v .col{max-width:560px;margin:0 auto;padding:28px 16px 40px}
+.gate-card{--c:var(--accent)}
+.gate-card h3{margin:0 0 10px}
+.gate-card .row{margin-top:12px}
+#tCodes{margin-top:18px}
+#tCodes .row{display:flex;flex-wrap:wrap;gap:8px}
+#tCodes #adN{width:84px;flex:none}
+#tCodes #adNote,#tCodes #adKey{flex:1 1 160px;min-width:0}
+#tCodes .adout{width:100%;font:500 15px/1.5 ui-monospace,Menlo,monospace;padding:8px;border-radius:10px;border:1px solid var(--line);background:#fff;color:inherit}
+#tCodes .adid{overflow-wrap:anywhere;font-size:14px}
+#tCodes .adtab td{font-size:13px;white-space:nowrap}
+.tnote{display:flex;align-items:flex-start;gap:8px;margin:0 0 12px;padding:9px 12px;border:1px dashed var(--accent);border-radius:11px;font-size:14.5px;line-height:1.4;text-align:left;overflow-wrap:anywhere}
+.tnote::before{content:"";flex:none;width:8px;height:8px;margin-top:6px;border-radius:50%;background:var(--accent)}
+.tnote.after{border-style:solid;border-color:var(--line);margin:10px 0 0;color:var(--ink-soft)}
+.hbody > .tnote{margin-top:4px}
 .tcode{font-family:Marcellus,Georgia,serif;font-size:1.3em;letter-spacing:.04em;-webkit-user-select:all;user-select:all}
 #tPass .row{max-width:340px}
 #tSet h3:first-child{margin-top:14px}

@@ -11,6 +11,16 @@ export const normCode = s => {
 };
 const KEY_OK = /^[A-Za-z0-9_]{1,24}$/;
 
+// Gallery codes (20 Dec 2026): XXXX-XXXX from 32 letters and digits that cannot be misread (no 0, O, 1, I).
+export const PASS_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const PASS_DAYS = 30, DAY_MS = 864e5;
+export const normPass = s => {
+  const t = String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/I/g, '1');
+  return /^[A-HJ-NP-Z2-9]{8}$/.test(t) ? t.slice(0, 4) + '-' + t.slice(4) : '';
+};
+export const newPass = () => { let t = ''; const r = new Uint32Array(8); crypto.getRandomValues(r);
+  r.forEach(x => { t += PASS_ABC[x % 32]; }); return t.slice(0, 4) + '-' + t.slice(4); };
+
 export class TeamError extends Error {
   constructor(code, raw) { super(code); this.name = 'TeamError'; this.code = code; this.raw = raw || code; }
 }
@@ -21,6 +31,7 @@ export const toTeamError = e => e instanceof TeamError ? e
   : new TeamError(MAP[e && e.code] || 'failed', (e && (e.code || e.message)) || 'unknown');
 
 const ms = v => v && typeof v.toMillis === 'function' ? v.toMillis() : typeof v === 'number' ? v : Number.MAX_SAFE_INTEGER;
+export const untilOf = d => d && d.first != null && ms(d.first) < Number.MAX_SAFE_INTEGER ? ms(d.first) + PASS_DAYS * DAY_MS : 0;
 
 // Firestore document -> what the page uses.
 export function shape(code, d) {
@@ -32,7 +43,7 @@ export function shape(code, d) {
     const by = d.solves[k] && d.solves[k].by;
     solves[k] = { uid: by, name: mem[by] ? mem[by].name : 'a former teammate' };
   });
-  return { code, team: d.name, leader: d.leader, members, solves };
+  return { code, team: d.name, leader: d.leader, members, solves, pass: d.pass || '' };
 }
 
 export function createBackend({ getUid, fs }) {
@@ -104,9 +115,72 @@ export function createBackend({ getUid, fs }) {
       return { left: true };
     })),
 
+    // Gallery code: the first use ties it to this team (or to this phone alone, for a solo player) and starts its
+    // 30 days; up to 4 phones of that team may use it. Writes passes/{uid} (and the team's pass) in the same commit.
+    redeem: (codeIn, team) => run(async uid => {
+      const c = normPass(codeIn);
+      if (!c) throw new TeamError('pass_bad');
+      const cref = fs.doc('codes', c), T = team || '';
+      await fs.runTransaction(async tx => {
+        const d = await read(tx, cref);
+        if (!d) throw new TeamError('pass_not_found');
+        let t = null;
+        if (T) { t = await read(tx, ref(T)); if (!t || !(t.members || {})[uid]) throw new TeamError('not_member'); }
+        if (d.first == null) tx.update(cref, { team: T, first: fs.serverTimestamp(), uids: [uid] });
+        else {
+          if (Date.now() > untilOf(d)) throw new TeamError('pass_expired', String(untilOf(d)));
+          if ((d.team || '') !== T) throw new TeamError(d.team ? 'pass_other_team' : 'pass_used');
+          const uids = d.uids || [];
+          if (!uids.includes(uid)) {
+            if (uids.length >= (T ? MAX_MEMBERS : 1)) throw new TeamError(T ? 'pass_full' : 'pass_used');
+            tx.update(cref, { uids: uids.concat([uid]) });
+          }
+        }
+        tx.set(fs.doc('passes', uid), { code: c });
+        if (T && t.pass !== c) tx.update(ref(T), { pass: c });
+      });
+      const d = await fs.get(cref);
+      return { code: c, until: untilOf(d), team: (d && d.team) || '' };
+    }),
+
+    // The gallery's key, for a phone whose code is still running (Firebase refuses it otherwise).
+    galleryKey: () => run(async () => {
+      const d = await fs.get(fs.doc('vault', 'gallery'));
+      if (!d || !d.k) throw new TeamError('no_key');
+      return d.k;
+    }),
+
     // Live team state. cb(state) on every change, cb(null) if the team is gone, cb(undefined, code) on an error.
     listen: (code, cb) => fs.onSnapshot(ref(code),
       d => cb(d ? shape(code, d) : null),
       e => cb(undefined, toTeamError(e).code)),
+  };
+}
+
+// The owner's screen: sign in with Google (a second Firebase app, so this phone's player is left alone),
+// make gallery codes, see who used them, set the gallery's key. Firebase allows it only for uids listed in admins/.
+export function createAdmin({ getUid, fs, signOut }) {
+  const run = async fn => { try { return await fn(await getUid()); } catch (e) { throw toTeamError(e); } };
+  return {
+    who: () => run(async uid => ({ uid, admin: !!(await fs.get(fs.doc('admins', uid)).catch(() => null)) })),
+    make: (n, note) => run(async uid => {
+      const out = [], want = Math.max(1, Math.min(50, n | 0)), memo = clean(note, 40);
+      for (let tries = 0; out.length < want && tries < want * 3; tries++) {
+        const c = newPass();
+        const ok = await fs.runTransaction(async tx => {
+          const s = await tx.get(fs.doc('codes', c)); if (s.exists()) return false;
+          tx.set(fs.doc('codes', c), Object.assign({ made: fs.serverTimestamp(), by: uid }, memo ? { note: memo } : {})); return true;
+        });
+        if (ok) out.push(c);
+      }
+      return out;
+    }),
+    list: () => run(async () => (await fs.list('codes')).map(r => ({ code: r.id, note: r.data.note || '', made: ms(r.data.made),
+      team: r.data.team, first: r.data.first == null ? 0 : ms(r.data.first), until: untilOf(r.data), phones: (r.data.uids || []).length }))
+      .sort((a, b) => b.made - a.made || (a.code < b.code ? -1 : 1))),
+    teamName: code => run(async () => { const d = await fs.get(fs.doc('teams', code)).catch(() => null); return d ? d.name : ''; }),
+    getKey: () => run(async () => { const d = await fs.get(fs.doc('vault', 'gallery')); return (d && d.k) || ''; }),
+    setKey: k => run(async () => { await fs.set(fs.doc('vault', 'gallery'), { k: String(k).trim() }); return true; }),
+    signOut: () => signOut && signOut(),
   };
 }

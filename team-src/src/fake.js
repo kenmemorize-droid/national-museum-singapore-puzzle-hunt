@@ -1,20 +1,25 @@
 // Test double for Firestore. The documents and the rules model live in the test
 // script (Python); this file only speaks to it through window.__fb(op, args).
-import { createBackend } from './core.js';
+// Team documents keep their bare code as id (teams/TIGER-1234 -> "TIGER-1234"); other collections use "coll/id".
+import { createBackend, createAdmin } from './core.js';
 const ST = { __st: 1 }, DEL = { __del: 1 };
-export function connect() {
-  const uid = window.__FAKE_UID__;
+const key = (coll, id) => coll === 'teams' ? id : coll + '/' + id;
+
+function surface(getUidRaw) {
   const err = code => Object.assign(new Error(code), { code });
   const call = async (op, args) => {
     if (window.__fbOffline) throw err('unavailable');
-    const r = await window.__fb(op, Object.assign({ uid }, args));
+    const r = await window.__fb(op, Object.assign({ uid: getUidRaw() }, args));
     if (r && r.error) throw err(r.error);
     return r;
   };
-  const fs = {
-    doc: (coll, id) => ({ coll, id }),
+  return {
+    doc: (coll, id) => ({ coll, id: key(coll, id) }),
     serverTimestamp: () => ST,
     deleteField: () => DEL,
+    async get(r) { const g = await call('get', { id: r.id }); return g.data; },
+    async set(r, data) { await call('commit', { reads: {}, writes: [{ op: 'set', id: r.id, data }] }); },
+    async list(coll) { const g = await call('list', { coll }); return g.rows; },
     async runTransaction(fn) {
       for (let attempt = 0; attempt < 5; attempt++) {
         const reads = {}, writes = [];
@@ -39,7 +44,19 @@ export function connect() {
       return () => { delete window.__fbSubs[sub]; };
     },
   };
+}
+
+export function connect() {
+  const uid = window.__FAKE_UID__;
+  const err = code => Object.assign(new Error(code), { code });
   window.__fbNotify = (id, data) => { if (window.__fbOffline) return;
     Object.values(window.__fbSubs || {}).forEach(s => { if (s.id === id) s.next(data); }); };
-  return createBackend({ getUid: async () => { if (window.__fbOffline) throw err('unavailable'); return uid; }, fs });
+  return createBackend({ getUid: async () => { if (window.__fbOffline) throw err('unavailable'); return uid; }, fs: surface(() => uid) });
+}
+
+// Admin: window.__FAKE_ADMIN_UID__ stands in for the Google account.
+export function connectAdmin() {
+  const uid = () => window.__FAKE_ADMIN_UID__;
+  return createAdmin({ getUid: async () => { if (!uid()) throw Object.assign(new Error('auth/popup-closed-by-user'), { code: 'auth/popup-closed-by-user' }); return uid(); },
+    fs: surface(uid), signOut: () => { window.__FAKE_ADMIN_UID__ = ''; } });
 }

@@ -1,12 +1,16 @@
-<!-- TEAM MODE script: start (17 Dec 2026) -->
+<!-- TEAM MODE script: start (17 Dec 2026, try-it-yourself 20 Dec 2026) -->
 <script>
 /* ===== Team mode (17 Dec 2026) =====
    Solo or Team is chosen on the entry screen before the cover. A team is up to 4 phones sharing one Firestore
    document (teams/{code}); what is shared is the list of solved items, never part-progress.
-   When a teammate has solved something, the others see "Solved by <name> (<team>). Clear it" on that item.
-   Self-contained: it wraps solvePanel, solveLock, gSolve, artFound, renderZone, update, endHTML, setAdmin and
-   g4wrath, and changes nothing inside them. The Firebase code is in odyssea-team.js, loaded only for teams.
-   Player record: localStorage['odyssea-player-v1'] (kept through "Reset progress"). Cleared items: S.tc. */
+   20 Dec: a teammate's solve is applied on the others' phones by itself, as soon as that item is open to them: the
+   pearl, tile, star or artefact appears and counts towards the next stage, the found moment and the ending. The puzzle
+   itself stays open there ("<name> found this piece. Try it yourself."); solving it then is the player's own solve.
+   No "Clear it" button any more. Applied items: S.tc (item -> solver). Tried afterwards: S.ty (1 solved, 'rev' revealed).
+   Self-contained: it wraps solvePanel, solveLock, tryLock, gSolve, artFound, updatePanel, updateHatch, puzzleHTML,
+   artHTML, renderZone, update, endHTML, finPages, shareInfo, setAdmin and g4wrath, and changes nothing inside them.
+   The Firebase code is in odyssea-team.js, loaded only for teams.
+   Player record: localStorage['odyssea-player-v1'] (kept through "Reset progress"). */
 const TEAM = (() => {
   const PKEY = 'odyssea-player-v1', AOK = 'odyssea-admin-ok';
   const ADMIN_HASH = '__ADMIN_HASH__';
@@ -16,7 +20,7 @@ const TEAM = (() => {
   const html = document.documentElement;
 
   /* ---------- the player record ---------- */
-  const freshP = () => ({ mode: '', name: '', code: '', team: '', uid: '', done: false, q: [], ts: {}, mem: [] });
+  const freshP = () => ({ mode: '', name: '', code: '', team: '', uid: '', done: false, q: [], ts: {}, own: [], mem: [] });
   function loadP() { try { const r = localStorage.getItem(PKEY); if (r) return Object.assign(freshP(), JSON.parse(r)); } catch (e) {} return freshP(); }
   let P = loadP();
   function saveP() { try { localStorage.setItem(PKEY, JSON.stringify(P)); } catch (e) {} }
@@ -28,116 +32,160 @@ const TEAM = (() => {
   const ALLKEYS = () => STAGES.flatMap((s, i) => SKEYS(i)).concat([1, 2, 3, 4, 5, 6, 7, 8].flatMap(ZKEYS));
   const gk = k => k.slice(1).split('_').map(Number);
   const mine = k => { const c = k[0], r = k.slice(1); return c === 'p' ? !!S.pearls[r] : c === 'l' ? !!S.locks[r] : c === 'a' ? !!S.art[r] : !!S.gp[r.replace('_', '-')]; };
-  const can = k => inTeam() && !!P.ts[k] && !mine(k);
-  // Is this item open to the player yet? "Clear it" never skips the trail's own order.
+  // Is this item open to the player yet? A teammate's solve is applied only once it is, so the trail's order holds.
   function openTo(k) {
     const c = k[0], r = k.slice(1);
     if (c === 'p') return isOpen(stageOf(+r));
     if (c === 'l') { const i = STAGES.findIndex(s => s.lock === r); return isOpen(i) && (r === 'META' ? allPearls() : stageDone(i)); }
-    if (!S.end) return false;
+    if (!S.end || !galleryIn()) return false;
     if (c === 'a') return gReady(+r);
     const a = gk(k), n = a[0], p = zoneP(n)[a[1]];
     if (n === 8) return artCount() === 7;
     if (n === 6 && S.art[6]) return false;
     return !(p.after !== undefined && !S.gp[gkey(n, p.after)]);
   }
+  // Is the History Gallery's code in this page? (It is kept out of the GitHub page until a gallery code opens it.)
+  const galleryIn = () => !window.__GALLERY__ || window.__GALLERY__.state === 'open';
   const plain = t => { const d = document.createElement('i'); d.innerHTML = t; return d.textContent; };
   function title(k) {
     const c = k[0], r = k.slice(1);
     if (c === 'p') return '“' + plain(PANELS[r].t) + '”';
     if (c === 'l') return plain(LOCKS[r].n);
     if (c === 'a') return 'the artefact in ' + MAPZ[r - 1].name;
-    const a = gk(k); return a[0] === 8 ? 'the last line' : '“' + plain(zoneP(a[0])[a[1]].t) + '”';
+    const a = gk(k); return a[0] === 8 ? 'the last line' : galleryIn() ? '“' + plain(zoneP(a[0])[a[1]].t) + '”' : 'a puzzle in ' + MAPZ[a[0] - 1].name;
   }
 
-  /* ---------- solving and clearing ---------- */
-  let clearing = null;   // the solver's name while a "Clear it" is running
+  /* ---------- a teammate's solve, applied here; the puzzle stays open to try ---------- */
+  let applying = false, tryK = null;
+  const tc = () => (S.tc = S.tc || {}), ty = () => (S.ty = S.ty || {});
+  // An item a teammate solved first, that this player has not yet solved for themselves.
+  // (Not tied to mine(k): while a card is drawn its solved mark is lifted for a moment.)
+  const practice = k => !!(S.tc && S.tc[k]) && !(S.ty && S.ty[k]) && !(k === 'lL3' && S.connSolved.length >= CONN.length);
+  const tried = k => !!(S.tc && S.tc[k] && S.ty && S.ty[k]);
   function onSolved(k) {
-    if (clearing) { (S.tc = S.tc || {})[k] = clearing; save(); return; }
     if (!inTeam()) return;
     P.done = true;
     if (!P.ts[k] && !P.q.includes(k)) P.q.push(k);
     saveP(); flush();
   }
-  const _sp = solvePanel; solvePanel = function (id) { const was = !!S.pearls[id]; _sp.apply(this, arguments); if (!was && S.pearls[id]) onSolved('p' + id); };
-  const _sl = solveLock; solveLock = function (key) { const was = !!S.locks[key]; _sl.apply(this, arguments); if (!was && S.locks[key]) onSolved('l' + key); };
-  const _gs = gSolve; gSolve = function (n, i) { const k = gkey(n, i), was = !!S.gp[k]; _gs.apply(this, arguments); if (!was && S.gp[k]) onSolved('g' + n + '_' + i); };
-  const _af = artFound; artFound = function (n) { const was = !!S.art[n]; _af.apply(this, arguments); if (!was && S.art[n]) onSolved('a' + n); };
-  // Wrath's take-over follows puzzle 1 of zone 4. Skip it if puzzle 2 has been cleared in the meantime.
-  const _gw = g4wrath; g4wrath = function () { if (S.gp['4-1']) return; return _gw.apply(this, arguments); };
+  // The player solves, for themselves, an item a teammate solved first. Nothing more is sent to the team.
+  function ownTry(k, rev) {
+    ty()[k] = rev ? 'rev' : 1; save();
+    const c = k[0], r = k.slice(1), who = S.tc[k];
+    if (c === 'p' || c === 'l') update();
+    if (c === 'a') { renderZone(+r); openFound(+r); return; }
+    if (c === 'g') { const a = gk(k); renderZone(a[0]);
+      if (a[0] === 8) { playFinale(); return; }
+      if (a[0] === 4 && a[1] === 0 && !S.gp['4-1']) setTimeout(g4wrath, reduce ? 150 : 900); }
+    toast(rev ? 'Answer revealed.' : 'Solved. ' + who + ' got there first.');
+  }
+  const _sp = solvePanel; solvePanel = function (id) { const k = 'p' + id; if (practice(k) && !applying) return ownTry(k, !!S.revP[id]);
+    const was = !!S.pearls[id]; _sp.apply(this, arguments); if (!was && S.pearls[id]) onSolved(k); };
+  const _sl = solveLock; solveLock = function (key) { const k = 'l' + key;
+    if (tryK === k) { S.locks[key] = true; tryK = null; return ownTry(k, !!S.revL[key]); }
+    if (practice(k) && !applying) return ownTry(k, !!S.revL[key]);
+    const was = !!S.locks[key]; _sl.apply(this, arguments); if (!was && S.locks[key]) onSolved(k); };
+  // tryLock stops at once on a hatch that is already open; for a practice hatch it runs with the hatch shut for a moment.
+  const _tl = tryLock; tryLock = function (key) { const k = 'l' + key; if (!practice(k)) return _tl.apply(this, arguments);
+    delete S.locks[key]; tryK = k; try { _tl.apply(this, arguments); } finally { tryK = null; S.locks[key] = true; save(); } };
 
-  function teamClear(k) {
-    if (!can(k) || !openTo(k)) return false;
-    const c = k[0], r = k.slice(1);
-    clearing = P.ts[k];
-    try {
-      if (c === 'p') { startClock(); solvePanel(+r); }
-      else if (c === 'l') { startClock(); const L = LOCKS[r];
-        if (L.type === 'dial') S.dial = L.a.split('').map(Number);
-        if (L.type === 'conn') S.connSolved = CONN.map(g => g.z);
-        solveLock(r); }
-      else if (c === 'a') { startGalleryClock(); artFound(+r); }
-      else { startGalleryClock(); const a = gk(k); gSolve(a[0], a[1]); }
-    } finally { clearing = null; }
-    if (!mine(k)) return false;
-    if (!P.done) { P.done = true; saveP(); refreshSet(); }
-    return true;
+  // Apply one teammate's solve quietly: the state a solve leaves, without its toasts, scenes or overlays.
+  function applyOne(k) {
+    // This player's own earlier solve (after "Reset progress") comes back as their own, with no note.
+    const c = k[0], r = k.slice(1); if (!(P.own || []).includes(k)) tc()[k] = P.ts[k];
+    if (c === 'p') { startClock(); S.pearls[r] = true; }
+    else if (c === 'l') { startClock(); S.locks[r] = true; if (r === 'META') { if (!S.end) S.end = Date.now(); S.sins = true; } }
+    else if (c === 'a') { startGalleryClock(); S.art[r] = true; }
+    else { startGalleryClock(); const a = gk(k), n = a[0], key = gkey(n, a[1]), was = n < 8 ? silOpen(n) : 0;
+      S.gp[key] = true; if (n < 8) silScatter(n, was); if (n === 8 && !S.gEnd) S.gEnd = Date.now(); }
   }
-  function clearAll(id) {
-    const keys = id[0] === 's' ? SKEYS(+id.slice(1)) : ZKEYS(+id.slice(1));
-    let did = 0;
-    for (let guard = 0; guard < 40; guard++) { const k = keys.find(x => can(x) && openTo(x)); if (!k || !teamClear(k)) break; did++; }
-    const left = keys.filter(can).length;
-    setTimeout(() => toast(did ? 'Cleared ' + did + ' from your team.' + (left ? ' ' + left + ' more to go.' : '') : 'Nothing here can be cleared yet.'), 80);
+  function applyTeam() {
+    if (applying || !inTeam() || !P.uid) return [];
+    const did = []; applying = true;
+    try { for (let g = 0; g < 80; g++) { const k = ALLKEYS().find(x => P.ts[x] && !mine(x) && openTo(x)); if (!k) break; applyOne(k); did.push(k); } }
+    finally { applying = false; }
+    if (!did.length) return did;
+    save(); _up();
+    new Set(did.filter(k => k[0] === 'g' || k[0] === 'a').map(k => k[0] === 'a' ? +k.slice(1) : gk(k)[0])).forEach(n => renderZone(n));
+    return did;
   }
 
-  /* ---------- "Solved by … Clear it" rows and the per-zone bar ---------- */
-  const rowHTML = k => '<div class="tclr" data-tk="' + k + '"><span>Solved by <b>' + esc(P.ts[k]) + '</b> (' + esc(P.team) + ').</span><button class="btn ghost" type="button" data-tact="clear">Clear it</button></div>';
-  function setRow(host, k, want) {
-    if (!host) return;
-    const old = host.querySelector(':scope > .tclr');
-    if (!want) { if (old) old.remove(); return; }
-    const sig = k + '|' + P.ts[k] + '|' + P.team;
-    if (old && old.dataset.sig === sig) return;
-    if (old) old.remove();
-    host.insertAdjacentHTML('beforeend', rowHTML(k)); host.lastElementChild.dataset.sig = sig;
+  /* ---------- how a practice item looks: open to try, with a note naming who solved it ---------- */
+  const VERB = k => { const c = k[0]; return c === 'p' ? 'found this pearl' : k === 'lMETA' ? 'broke this seal' : c === 'l' ? 'opened this hatch'
+    : c === 'a' ? 'found this artefact' : k === 'g8_0' ? 'finished this line' : 'found this piece'; };
+  const noteHTML = k => '<p class="tnote" data-tk="' + k + '"><span><b>' + esc(S.tc[k]) + '</b> ' + VERB(k) + '. Try it yourself.</span></p>';
+  const afterHTML = k => '<p class="tnote after"><span>' + esc(S.tc[k]) + ' got there first. ' + (S.ty[k] === 'rev' ? 'You revealed it.' : 'You solved it too.') + '</span></p>';
+  function setNote(host, k, h) {
+    if (!host) return; const old = host.querySelector(':scope > .tnote');
+    if (!h) { if (old) old.remove(); return; }
+    if (old && old.outerHTML === h) return; if (old) old.remove();
+    host.insertAdjacentHTML(h.includes('after') ? 'beforeend' : 'afterbegin', h);
   }
-  function setBar(host, id, n) {
-    if (!host) return;
-    const old = host.querySelector(':scope > .tbar');
-    if (n < 2) { if (old) old.remove(); return; }
-    const txt = 'Your team has solved ' + n + ' here that you have not.';
-    if (old) { old.firstElementChild.textContent = txt; return; }
-    const h = '<div class="tbar" data-tz="' + id + '"><span>' + txt + '</span><button class="btn" type="button" data-tact="clearall">Clear them all</button></div>';
-    const nav = host.querySelector(':scope > .z6-nav');
-    if (nav) nav.insertAdjacentHTML('afterend', h); else host.insertAdjacentHTML('afterbegin', h);
+  // Run fn with the item's solved mark lifted for a moment, so the trail draws it unsolved.
+  function lifted(obj, key, fn) { const had = obj[key]; delete obj[key]; try { return fn(); } finally { if (had !== undefined) obj[key] = had; } }
+  const _upn = updatePanel; updatePanel = function (id) { const k = 'p' + id, pl = $('.plinth[data-p="' + id + '"]');
+    if (practice(k)) { lifted(S.pearls, id, () => _upn(id)); setNote($('.ask', pl), k, noteHTML(k)); return; }
+    _upn(id); setNote($('.ask', pl), k, ''); if (tried(k)) setNote($('.got', pl), k, afterHTML(k)); };
+  const _uh = updateHatch; updateHatch = function (key, i) { const k = 'l' + key, el = $('#h-' + key);
+    if (!practice(k)) { _uh(key, i); setNote($('.hbody', el), k, ''); if (tried(k)) setNote($('.hdone', el), k, afterHTML(k)); return; }
+    lifted(S.locks, key, () => _uh(key, i));
+    setNote($('.hbody', el), k, noteHTML(k));
+    // The way on stays open: the team has opened it.
+    const done = $('.hdone', el); done.hidden = false;
+    done.innerHTML = key === 'META' ? '<button class="btn" data-act="toshg">Continue to the Singapore History Gallery</button>'
+      : '<button class="btn ghost" data-act="go" data-i="' + (i + 1) + '">Descend to ' + STAGES[i + 1].label + '</button>'; };
+  const _up = update; update = function () { _up.apply(this, arguments); applyTeam(); };
+
+  /* ---------- the ending: team, "Solved yourself", and the last line to try ---------- */
+  const ownCount = () => ALLKEYS().filter(k => mine(k) && (!(S.tc && S.tc[k]) || (S.ty && S.ty[k] === 1))).length;
+  const teamRows = () => inTeam() ? '<div><dt>Team</dt><dd style="overflow-wrap:anywhere">' + esc(P.team) + '</dd></div><div><dt>Solved yourself</dt><dd>' + ownCount() + ' of ' + TOTAL + '</dd></div>' : '';
+
+  /* ---------- the gallery's part: wrapped once its code is in the page (straight away where it never left) ---------- */
+  let galleryWrapped = false;
+  function wrapGallery() {
+    if (galleryWrapped) return; galleryWrapped = true;
+    const _gs = gSolve; gSolve = function (n, i, rev) { const key = gkey(n, i), k = 'g' + n + '_' + i;
+      if (practice(k) && !applying) { if (rev) S.grev[key] = true; return ownTry(k, !!rev); }
+      const was = !!S.gp[key]; _gs.apply(this, arguments); if (!was && S.gp[key]) onSolved(k); };
+    const _af = artFound; artFound = function (n, rev) { const k = 'a' + n;
+      if (practice(k) && !applying) { if (rev) S.grev[n + '-a'] = true; return ownTry(k, !!rev); }
+      const was = !!S.art[n]; _af.apply(this, arguments); if (!was && S.art[n]) onSolved(k); };
+    // Wrath's take-over follows puzzle 1 of zone 4. Skip it once puzzle 2 is done.
+    const _gw = g4wrath; g4wrath = function () { if (S.gp['4-1']) return; return _gw.apply(this, arguments); };
+    const _ph = puzzleHTML; puzzleHTML = function (n, i) { const key = gkey(n, i), k = 'g' + n + '_' + i;
+      if (!practice(k)) { const h = _ph(n, i); return tried(k) ? h.replace(/<\/div>$/, afterHTML(k) + '</div>') : h; }
+      const h = lifted(S.gp, key, () => n === 6 ? lifted(S.art, 6, () => _ph(n, i)) : _ph(n, i));
+      return h.includes('</h3>') ? h.replace('</h3>', '</h3>' + noteHTML(k)) : h.replace(/<\/div>$/, noteHTML(k) + '</div>'); };
+    const _ah = artHTML; artHTML = function (n) { const k = 'a' + n;
+      if (!practice(k)) { const h = _ah(n); return tried(k) ? h.replace(/<\/div>$/, afterHTML(k) + '</div>') : h; }
+      const h = lifted(S.art, n, () => _ah(n));
+      return h.replace('<p class="gp-k">The artefact</p>', '<p class="gp-k">The artefact</p>' + noteHTML(k)); };
+    // renderZone types the sin's words into the found card; a practice artefact has no found card yet.
+    const _rz = renderZone; renderZone = function (n) { const a = this, g = arguments;
+      if (n >= 1 && n <= 7 && practice('a' + n)) { lifted(S.art, n, () => _rz.apply(a, g)); save(); } else _rz.apply(a, g);
+      applyTeam(); };
+    const _eh = endHTML; endHTML = function () {
+      let h = _eh.apply(this, arguments);
+      if (S.gp['8-0']) { h = h.replace('</dl>', teamRows().replace('overflow-wrap', 'font-size:19px;overflow-wrap') + '</dl>'); if (practice('g8_0')) h += puzzleHTML(8, 0); }
+      return h;
+    };
+    const _fp = finPages; finPages = function () { const pg = _fp.apply(this, arguments), last = pg[pg.length - 1];
+      if (inTeam()) for (let j = 0; j < last.length; j++) if (last[j].includes('</dl>')) last[j] = last[j].replace('</dl>', teamRows() + '</dl>');
+      return pg; };
+    const _si = shareInfo; shareInfo = function () { const r = _si.apply(this, arguments);
+      if (P.name) r.who = P.name + (inTeam() && P.team ? ' · ' + P.team : '');
+      if (inTeam()) r.rows.push(['Solved yourself', ownCount() + ' of ' + TOTAL]);
+      return r; };
   }
-  function decorate() {
-    ORDER.forEach(id => setRow($('.plinth[data-p="' + id + '"] .ask'), 'p' + id, can('p' + id)));
-    Object.keys(LOCKS).forEach(key => setRow($('#h-' + key + ' > .hbody'), 'l' + key, can('l' + key) && openTo('l' + key)));
-    $$('.gp[data-n][data-i]').forEach(c => { const k = 'g' + c.dataset.n + '_' + c.dataset.i;
-      setRow(c, k, can(k) && !c.classList.contains('done') && !$('.g4-shut', c) && !$('.z6-skip', c)); });
-    $$('.gp.art').forEach(c => { const n = c.dataset.n; setRow(c, 'a' + n, !!n && can('a' + n) && !c.classList.contains('found')); });
-    STAGES.forEach((st, i) => setBar($('#stage-' + i + ' .stage-body'), 's' + i, SKEYS(i).filter(can).length));
-    for (let n = 1; n <= 8; n++) setBar($('#gzb-' + n), 'z' + n, ZKEYS(n).filter(can).length);
-  }
-  const _rz = renderZone; renderZone = function () { _rz.apply(this, arguments); decorate(); };
-  const _up = update; update = function () { _up.apply(this, arguments); decorate(); };
-  const _eh = endHTML; endHTML = function () {
-    let h = _eh.apply(this, arguments); const n = Object.keys(S.tc || {}).length;
-    if (S.gp['8-0'] && (inTeam() || n)) h = h.replace('</dl>', (inTeam() ? '<div><dt>Team</dt><dd style="font-size:19px;overflow-wrap:anywhere">' + esc(P.team) + '</dd></div>' : '')
-      + '<div><dt>Cleared from team</dt><dd>' + n + ' of ' + TOTAL + '</dd></div></dl>');
-    return h;
-  };
 
   /* ---------- the team's server ---------- */
-  let BE = null, beP = null, loads = 0, unsub = null, started = false, live = false, flushing = false, seen = false, retryT = 0;
+  let BE = null, MOD = null, beP = null, loads = 0, unsub = null, started = false, live = false, flushing = false, seen = false, retryT = 0;
   const timed = (p, msec) => new Promise((res, rej) => { const t = setTimeout(() => rej(Object.assign(new Error('timeout'), { code: 'offline' })), msec);
     Promise.resolve(p).then(v => { clearTimeout(t); res(v); }, e => { clearTimeout(t); rej(e); }); });
   function backend() {
     if (BE) return Promise.resolve(BE);
     if (!beP) { const url = (window.__ODY_TEAM_JS__ || './odyssea-team.js') + (loads ? '?r=' + loads : ''); loads++;
-      beP = timed(import(url), 25000).then(m => (BE = m.connect(CFG)), e => { beP = null; throw Object.assign(new Error('load'), { code: 'offline', raw: String((e && e.message) || e) }); }); }
+      beP = timed(import(url), 25000).then(m => (MOD = m, BE = m.connect(CFG)), e => { beP = null; throw Object.assign(new Error('load'), { code: 'offline', raw: String((e && e.message) || e) }); }); }
     return beP;
   }
   function later() { clearTimeout(retryT); retryT = setTimeout(() => { if (!inTeam()) return; if (!started) startSync(); else flush(); }, 20000); }
@@ -145,7 +193,7 @@ const TEAM = (() => {
     if (unsub) { try { unsub(); } catch (e) {} unsub = null; }
     started = false; live = false; seen = false; clearTimeout(retryT);
     P.mode = 'solo'; P.code = ''; P.team = ''; P.uid = ''; P.done = false; P.q = []; P.ts = {}; P.mem = []; saveP();
-    decorate(); refreshSet(); if (msg) toast(msg);
+    update(); refreshSet(); if (msg) toast(msg);
   }
   // This phone signed in as someone new (site data was cleared): take a seat in the team again.
   function reseat(uid) {
@@ -171,11 +219,15 @@ const TEAM = (() => {
     if (!st.members.some(m => m.uid === P.uid)) { goSolo('You are no longer in that team. You are playing solo now.'); return; }
     const news = Object.keys(st.solves).filter(k => !P.ts[k] && st.solves[k].uid !== P.uid);
     const ts = {}; Object.keys(st.solves).forEach(k => { ts[k] = st.solves[k].name; });
-    P.ts = ts; P.team = st.team; P.mem = st.members.map(m => ({ name: m.name, leader: m.leader, me: m.uid === P.uid })); saveP();
-    live = true; decorate(); refreshSet();
-    if (seen && news.length && !html.classList.contains('cover-on') && !html.classList.contains('entry-on'))
-      toast(news.length === 1 ? st.solves[news[0]].name + ' solved ' + title(news[0]) + '.' : 'Your team solved ' + news.length + ' more.');
-    seen = true; flush();
+    P.ts = ts; P.own = Object.keys(st.solves).filter(k => st.solves[k].uid === P.uid); P.team = st.team; P.tpass = st.pass || ''; P.mem = st.members.map(m => ({ name: m.name, leader: m.leader, me: m.uid === P.uid })); saveP();
+    live = true; applyTeam(); refreshSet();
+    if (seen && news.length && !html.classList.contains('cover-on') && !html.classList.contains('entry-on')) {
+      const w = st.solves[news[0]].name;
+      toast(news.length > 1 ? 'Your team solved ' + news.length + ' more. Their pieces are on your phone too.'
+        : news[0] === 'lMETA' ? w + ' broke the last seal. The Singapore History Gallery is open.'
+        : news[0] === 'g8_0' ? w + ' finished the last line. The trail is complete.'
+        : w + ' solved ' + title(news[0]) + '. You can still try it yourself.'); }
+    seen = true; flush(); LOCK.team();
   }
   function flush() {
     if (!inTeam() || !P.q.length || flushing) return;
@@ -188,6 +240,152 @@ const TEAM = (() => {
         else later(); });
   }
   window.addEventListener('online', () => { if (!inTeam()) return; if (!started) startSync(); else flush(); });
+
+  /* ---------- GALLERY LOCK (20 Dec 2026): the History Gallery opens with a gallery code ----------
+     The gallery's code is not in the GitHub page: build.py encrypts it into gallery.bin. A code (XXXX-XXXX, made by the
+     owner on the admin screen) is checked by Firebase, which then gives this phone the key. The key and the date the
+     code runs out are kept on the phone (GKEY), so the gallery opens offline until then. One code: one team, up to 4
+     phones (or one phone, for a solo player), 30 days from first use. The gate takes the place of the History Gallery
+     views (shg, g1 to g8) while the gallery is shut. */
+  const LOCK = (() => {
+    const GL = window.__GALLERY__, GKEY = 'odyssea-gallery-v1', BIN = './gallery.bin';
+    const has = !!GL;                     // false in a page that still carries the gallery (nothing to do)
+    let C = (() => { try { return JSON.parse(localStorage.getItem(GKEY) || 'null'); } catch (e) { return null; } })();
+    let busy = false, err = '', tried = '';
+    const saveC = () => { try { if (C) localStorage.setItem(GKEY, JSON.stringify(C)); else localStorage.removeItem(GKEY); } catch (e) {} };
+    const day = t => new Date(t).toLocaleDateString('en-SG', { day: 'numeric', month: 'short', year: 'numeric' });
+    const MSG = { pass_bad: 'A gallery code looks like ABCD-EFGH.', pass_not_found: 'That code is not right. Check it and try again.',
+      pass_other_team: 'That code is already in use by another team.', pass_used: 'That code is already in use on another phone.',
+      pass_full: 'That code is already open on 4 phones.', not_member: 'You are no longer in that team.',
+      offline: 'Could not reach the gallery server. Check your connection and try again.',
+      denied: 'The gallery server did not accept the code. Try again, or ask for a new code.',
+      no_key: 'The gallery is not ready on the server yet. Please try again later.', bad_bin: 'The gallery could not be opened on this phone. Reload the page and try again.' };
+    const say = e => e && e.code === 'pass_expired' ? 'That code ran out on ' + day(+e.raw) + '.' : MSG[e && e.code] || 'Something went wrong (' + ((e && (e.raw || e.code)) || 'unknown') + '). Try again.';
+    const gateOn = () => has && GL.state !== 'open' && (S.view === 'shg' || !!galIx(S.view));
+
+    // ---- opening ----
+    const b64 = k => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((k.length + 3) % 4)), c => c.charCodeAt(0));
+    async function binBytes() {
+      const url = BIN + '?v=' + GL.sha;
+      let r = null;
+      try { const cache = await caches.open('odyssea-gallery'); r = await cache.match(url);
+        if (!r) { const f = await fetch(url, { cache: 'no-cache' }); if (f.ok) { await cache.put(url, f.clone()); r = f; } } } catch (e) {}
+      if (!r) r = await fetch(url);
+      if (!r.ok) throw Object.assign(new Error('bin'), { code: 'offline' });
+      return new Uint8Array(await r.arrayBuffer());
+    }
+    async function decrypt(k) {
+      const buf = await binBytes();
+      const key = await crypto.subtle.importKey('raw', b64(k), 'AES-GCM', false, ['decrypt']);
+      try { return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12))); }
+      catch (e) { throw Object.assign(new Error('key'), { code: 'bad_key' }); }
+    }
+    function inject(code) {
+      const el = document.createElement('script'); el.textContent = code + '\n//# sourceURL=odyssea-gallery.js'; document.body.appendChild(el);
+      if (typeof GZ === 'undefined') throw Object.assign(new Error('gallery'), { code: 'bad_bin' });
+      GL.state = 'open'; wrapGallery();
+      update(); const gi = galIx(S.view); if (gi) renderZone(gi);
+    }
+    // Open with a key: the cached one, or one fresh from Firebase if the cached one no longer fits gallery.bin.
+    let opening = null;
+    function open(k, fresh) {
+      if (GL.state === 'open') return Promise.resolve();
+      return opening || (opening = openNow(k, fresh).finally(() => { opening = null; }));
+    }
+    async function openNow(k, fresh) {
+      GL.state = 'opening'; paint();
+      try { inject(await decrypt(k)); }
+      catch (e) {
+        if (e.code === 'bad_key' && !fresh) { const nk = await (await backend()).galleryKey(); C.k = nk; saveC(); return openNow(nk, true); }
+        throw e;
+      }
+    }
+    function start() {
+      if (!has) return; paint();
+      if (C && C.until > Date.now() && C.k) open(C.k).catch(e => { GL.state = 'locked'; err = say(e); paint(); });
+      else if (C && C.until) { GL.state = 'locked'; err = 'Your gallery code ran out on ' + day(C.until) + '. Enter a new code to go on.'; paint(); }
+    }
+    // Check a code with Firebase, then fetch the key and open.
+    function redeem(code) {
+      if (busy) return; busy = true; err = ''; paint();
+      backend().then(be => be.init().then(() => be.redeem(code, inTeam() ? P.code : '')).then(r => be.galleryKey().then(k => ({ r, k }))))
+        .then(({ r, k }) => { C = { k, until: r.until, code: r.code }; saveC(); busy = false; return open(k, true); })
+        .then(() => { toast('The Singapore History Gallery is open.'); }, e => { busy = false; err = say(e); if (GL.state !== 'open') GL.state = 'locked'; paint(); });
+    }
+    // A teammate entered the team's code: use it here too, once this player has reached the gallery.
+    function team() {
+      if (!has || GL.state === 'open' || busy || !inTeam() || !P.tpass || tried === P.tpass || !S.end) return;
+      tried = P.tpass; redeem(P.tpass);
+    }
+
+    // ---- the gate ----
+    function paint() {
+      const g = $('#gGate'); if (!g) return;
+      const on = gateOn(); g.hidden = !on; if (!on) return;
+      $('#shg').hidden = true; MAPZ.forEach(z => { const e = $('#gz-' + z.n); if (e) e.hidden = true; });
+      const body = $('#gGateBody');
+      if (GL.state === 'locked' && !busy && inTeam() && P.tpass && tried !== P.tpass) setTimeout(team, 0);
+      if (GL.state === 'opening' || busy) { body.innerHTML = '<p class="prompt">Opening the gallery…</p>'; return; }
+      body.innerHTML = '<p class="prompt">Part two of the trail is in the Singapore History Gallery. Enter your gallery code to go in.</p>'
+        + '<p class="small">' + (inTeam() ? 'One code opens the gallery for your whole team, on up to 4 phones. ' : '') + 'A code works for 30 days from the day it is first used.</p>'
+        + '<div class="row"><input class="ans" id="gCode" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="ABCD-EFGH" aria-label="Gallery code"><button class="btn" type="button" data-tact="gopen">Open the gallery</button></div>'
+        + '<p class="fb' + (err ? ' bad' : '') + '" aria-live="polite">' + esc(err) + '</p>'
+        + '<p><button class="link" type="button" data-tact="gback">Back to the last seal</button></p>';
+    }
+    if (has) {
+      $('#shg').insertAdjacentHTML('afterend', '<section class="stage gate-v" id="gGate" hidden tabindex="-1"><div class="col"><div class="gp gate-card"><p class="gp-k">The Singapore History Gallery</p><h3>Your gallery code</h3><div id="gGateBody"></div></div></div></section>');
+      const _sv = showView; showView = function () { _sv.apply(this, arguments); paint(); };
+    }
+    const go = () => { const v = $('#gCode') ? $('#gCode').value : ''; if (!normalPass(v)) { err = MSG.pass_bad; paint(); const i = $('#gCode'); if (i) { i.value = v; i.focus(); } return; } redeem(v); };
+    const normalPass = v => /^[A-HJ-NP-Z2-9]{8}$/.test(String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/I/g, '1'));
+
+    // ---- admin: the gallery codes screen (needs admin mode and a Google account listed in Firebase) ----
+    let AD = null, adWho = null, adList = null, adNew = [];
+    const adEl = () => $('#tCodes');
+    function adPaint(msg) {
+      const el = adEl(); if (!el) return;
+      let h = '<h3>Gallery codes</h3>';
+      if (!adWho) h += '<p class="small">Sign in with the Google account listed in Firebase to make gallery codes.</p><p><button class="btn ghost" type="button" data-tact="adin">Sign in with Google</button></p>';
+      else if (!adWho.admin) h += '<p class="small">This Google account is not set up as the owner yet. Its account ID:</p><p class="tcode adid">' + esc(adWho.uid) + '</p><p><button class="btn ghost" type="button" data-tact="adcopy" data-v="' + esc(adWho.uid) + '">Copy the ID</button> <button class="link" type="button" data-tact="adout">Sign out</button></p>';
+      else {
+        h += '<p class="small">Signed in as the owner. <button class="link" type="button" data-tact="adout">Sign out</button></p>'
+          + '<div class="row"><input class="ans" id="adN" type="number" min="1" max="50" value="5" inputmode="numeric" aria-label="How many codes"><input class="ans" id="adNote" maxlength="40" placeholder="Note (optional)" aria-label="Note"><button class="btn" type="button" data-tact="admake">Make codes</button></div>'
+          + (adNew.length ? '<p class="small">New codes:</p><textarea class="adout" id="adNewTxt" readonly rows="' + Math.min(10, adNew.length) + '">' + adNew.join('\n') + '</textarea><p><button class="btn ghost" type="button" data-tact="adcopy" data-v="' + adNew.join('\n') + '">Copy them</button></p>' : '')
+          + '<p><button class="btn ghost" type="button" data-tact="adlist">' + (adList ? 'Refresh the list' : 'Show all codes') + '</button> <button class="btn ghost" type="button" data-tact="adopen">Open the gallery on this phone</button></p>'
+          + (adList ? '<div class="scroll"><table class="key adtab"><tr><td>Code</td><td>Used by</td><td>First use</td><td>Days left</td><td>Phones</td></tr>' + adList.map(r => '<tr><td class="tcode">' + r.code + (r.note ? '<br><span class="small">' + esc(r.note) + '</span>' : '') + '</td><td>' + (r.first ? (r.team ? esc(r.teamName || r.team) : 'Solo') : 'Unused') + '</td><td>' + (r.first ? day(r.first) : '') + '</td><td>' + (r.first ? Math.max(0, Math.ceil((r.until - Date.now()) / 864e5)) : '') + '</td><td>' + (r.first ? r.phones : '') + '</td></tr>').join('') + '</table></div>' : '')
+          + '<p class="small">Gallery key on the server: ' + (adWho.key ? 'set.' : '<b>not set</b>. Paste it below once.') + '</p>'
+          + '<div class="row"><input class="ans" id="adKey" autocomplete="off" spellcheck="false" placeholder="' + (adWho.key ? 'Replace the key' : 'Gallery key') + '" aria-label="Gallery key"><button class="btn ghost" type="button" data-tact="adkey">Save key</button></div>';
+      }
+      el.innerHTML = h + '<p class="fb" aria-live="polite">' + esc(msg || '') + '</p>';
+    }
+    const adminBE = () => backend().then(() => (AD = AD || MOD.connectAdmin(CFG)));
+    function adAct(a, b) {
+      const fail = e => adPaint(e && e.code === 'denied' ? 'Firebase refused that. Is this account listed in admins?' : say(e));
+      if (a === 'adin') { adPaint('Signing in…'); adminBE().then(ad => ad.who()).then(w => { adWho = w; return w.admin ? AD.getKey().then(k => { w.key = !!k; }) : 0; }).then(() => adPaint(), fail); }
+      if (a === 'adout') { if (AD) AD.signOut(); adWho = null; adList = null; adNew = []; adPaint(); }
+      if (a === 'adcopy') { const v = b.dataset.v; (navigator.clipboard ? navigator.clipboard.writeText(v) : Promise.reject()).then(() => toast('Copied.'), () => toast('Could not copy. Select the text and copy it.')); }
+      if (a === 'admake') { const n = +($('#adN').value || 0), note = $('#adNote').value; adPaint('Making codes…');
+        AD.make(n, note).then(c => { adNew = c; adList = null; adPaint(c.length + ' new code' + (c.length === 1 ? '' : 's') + '.'); }, fail); }
+      if (a === 'adlist') { adPaint('Loading the codes…');
+        AD.list().then(rows => Promise.all(rows.map(r => r.team ? AD.teamName(r.team).then(n => { r.teamName = n; }) : 0)).then(() => rows))
+          .then(rows => { adList = rows; adPaint(rows.length + ' codes.'); }, fail); }
+      if (a === 'adkey') { const k = $('#adKey').value.trim(); if (!/^[A-Za-z0-9_-]{43}$/.test(k)) { adPaint('That does not look like the gallery key (43 letters, digits, - and _).'); return; }
+        AD.setKey(k).then(() => { adWho.key = true; adPaint('Key saved.'); }, fail); }
+      if (a === 'adopen') { AD.getKey().then(k => { if (!k) throw Object.assign(new Error('k'), { code: 'no_key' });
+        C = { k, until: Date.now() + 30 * 864e5, code: 'OWNER' }; saveC(); return has ? open(k, true) : 0; })
+        .then(() => adPaint(has ? 'The gallery is open on this phone for 30 days.' : 'This page already holds the gallery.'), fail); }
+    }
+
+    document.addEventListener('click', e => {
+      const b = e.target.closest('[data-tact]'); if (!b) return; const a = b.dataset.tact;
+      if (a === 'gopen') go();
+      if (a === 'gback') setView('s4');
+      if (a.slice(0, 2) === 'ad') adAct(a, b);
+    });
+    document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'gCode') go(); });
+    $('#admSec').insertAdjacentHTML('afterend', '<div id="tCodes" class="adm-only"></div>'); adPaint();
+    return { start, team, paint, redeem, get state() { return has ? GL.state : 'open'; }, get cache() { return C ? Object.assign({}, C, { k: C.k ? 'set' : '' }) : null; } };
+  })();
 
   /* ---------- the entry screen ---------- */
   const MSG = { team_name_required: 'Give your team a name.', player_name_required: 'Type your name.',
@@ -216,7 +414,7 @@ const TEAM = (() => {
     ['#teSoloName', '#teLeadName', '#teJoinName'].forEach(s => { if (!$(s).value) $(s).value = P.name || ''; });
     eTab(late ? 'team' : 'solo'); eSeg('create'); html.classList.add('entry-on'); $('#tEntry').scrollTop = 0;
   }
-  function entryClose() { html.classList.remove('entry-on'); decorate(); refreshSet(); }
+  function entryClose() { html.classList.remove('entry-on'); update(); refreshSet(); }
   function entryDone(k, big, note, isCode) {
     $('#teMain').hidden = true; $('#teDone').hidden = false; $('#teSub').textContent = '';
     $('#teDoneK').textContent = k; const b = $('#teDoneBig'); b.textContent = big; b.className = isCode ? 'te-code' : 'te-big'; $('#teDoneNote').textContent = note;
@@ -249,7 +447,7 @@ const TEAM = (() => {
     eFb('Looking for your team…', true); eBusy(true, btn, 'Joining…');
     backend().then(be => timed(be.join(code, name), 25000)).then(r => {
       eBusy(false, btn); eFb(''); seat(r, false);
-      entryDone('You are in', r.team, 'You are playing as ' + r.player + '. When a teammate solves a puzzle, you will see “Clear it” beside it.', false);
+      entryDone('You are in', r.team, 'You are playing as ' + r.player + '. When a teammate solves a puzzle, its piece appears on your phone too, and you can still try it yourself.', false);
     }, e => { eBusy(false, btn); eFb(say(e)); });
   }
 
@@ -302,8 +500,6 @@ const TEAM = (() => {
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-tact]'); if (!b) return;
     switch (b.dataset.tact) {
-      case 'clear': { const row = b.closest('.tclr'), k = row && row.dataset.tk; if (k && !teamClear(k)) decorate(); break; }
-      case 'clearall': clearAll(b.closest('.tbar').dataset.tz); break;
       case 'tab': if (!busy) eTab(b.dataset.v); break;
       case 'seg': if (!busy) eSeg(b.dataset.v); break;
       case 'solo': goSoloName(b); break;
@@ -330,9 +526,10 @@ const TEAM = (() => {
     $('#resetBtn').classList.add('adm-only'); }
   if (ADM && !admOk()) { _sa(false); if (location.hash === '#admin') askPass(); }
   if (!P.mode) entryOpen(false);
-  refreshSet(); decorate(); startSync();
+  refreshSet(); update(); startSync();
+  if (!window.__GALLERY__) wrapGallery(); else LOCK.start();
 
-  return { get player() { return JSON.parse(JSON.stringify(P)); }, decorate, clear: teamClear, clearAll, keys: ALLKEYS, status: () => ({ live, started, queued: P.q.slice() }) };
+  return { get player() { return JSON.parse(JSON.stringify(P)); }, lock: LOCK, apply: applyTeam, practice, own: ownCount, keys: ALLKEYS, status: () => ({ live, started, queued: P.q.slice() }) };
 })();
 </script>
 <!-- TEAM MODE script: end -->
