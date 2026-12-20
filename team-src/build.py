@@ -37,7 +37,7 @@ s = s[:m.start()] + s[m.end():a] + s[b:]           # page without IMG and the ga
 code = img + gallery
 for word in ('HORSEMAN', 'EPERGNE', 'MICROPHONE', 'f3b6808637855144'):   # spot checks: answers must not stay in the page
     assert word not in s, word + ' is still in the page'
-kf = here / 'gallery-key.txt'
+kf = pathlib.Path(os.environ['GALLERY_KEY_FILE']) if os.environ.get('GALLERY_KEY_FILE') else here / 'gallery-key.txt'   # a test build may use its own key
 if not kf.exists():
     kf.write_text(base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip('=') + '\n')
     print('NEW gallery key made in', kf, '- set it in vault/gallery from the admin screen')

@@ -1770,12 +1770,12 @@ html.entry-on .te{display:block;position:fixed;inset:0;z-index:10000;overflow:au
 
 <!-- GALLERY LOCK stubs: start (20 Dec 2026) -->
 <script>
-/* The History Gallery's code is not in this page. It is in gallery.bin (version 1bff1432f1a9415f), encrypted, and is
+/* The History Gallery's code is not in this page. It is in gallery.bin (version 22a05ee0a8ebe496), encrypted, and is
    opened with a gallery code (see the GALLERY LOCK part of the team script). Until then these stand in for the names
    the rest of the trail calls. They are properties of window, so the gallery's own declarations replace them. */
 (() => {
   const w = window, gp = () => (w.S && w.S.gp) || {}, art = () => (w.S && w.S.art) || {};
-  w.__GALLERY__ = { state: 'locked', sha: '1bff1432f1a9415f' };
+  w.__GALLERY__ = { state: 'locked', sha: '22a05ee0a8ebe496' };
   // A zone's puzzles, as far as this phone's saved progress shows them.
   const zn = n => { let m = -1; Object.keys(gp()).forEach(k => { const a = k.split('-'); if (+a[0] === n && +a[1] > m) m = +a[1]; }); return Math.max(m + 1, 1); };
   const none = () => {};
@@ -3069,8 +3069,8 @@ const TEAM = (() => {
      The gallery's code is not in the GitHub page: build.py encrypts it into gallery.bin. A code (XXXX-XXXX, made by the
      owner on the admin screen) is checked by Firebase, which then gives this phone the key. The key and the date the
      code runs out are kept on the phone (GKEY), so the gallery opens offline until then. One code: one team, up to 4
-     phones (or one phone, for a solo player), 30 days from first use. The gate takes the place of the History Gallery
-     views (shg, g1 to g8) while the gallery is shut. */
+     phones (or one phone, for a solo player), 30 days from first use. While the gallery is shut, the map (shg) shows as
+     usual and the gate takes the place of the exhibit views (g1 to g8). */
   const LOCK = (() => {
     const GL = window.__GALLERY__, GKEY = 'odyssea-gallery-v1', BIN = './gallery.bin';
     const has = !!GL;                     // false in a page that still carries the gallery (nothing to do)
@@ -3085,7 +3085,8 @@ const TEAM = (() => {
       denied: 'The gallery server did not accept the code. Try again, or ask for a new code.',
       no_key: 'The gallery is not ready on the server yet. Please try again later.', bad_bin: 'The gallery could not be opened on this phone. Reload the page and try again.' };
     const say = e => e && e.code === 'pass_expired' ? 'That code ran out on ' + day(+e.raw) + '.' : MSG[e && e.code] || 'Something went wrong (' + ((e && (e.raw || e.code)) || 'unknown') + '). Try again.';
-    const gateOn = () => has && GL.state !== 'open' && (S.view === 'shg' || !!galIx(S.view));
+    // The History Gallery map (shg) stays open, so the pearls fly into it after the scene; the code is asked for at an exhibit.
+    const gateOn = () => has && GL.state !== 'open' && !!galIx(S.view);
 
     // ---- opening ----
     const b64 = k => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((k.length + 3) % 4)), c => c.charCodeAt(0));
@@ -3108,7 +3109,9 @@ const TEAM = (() => {
       const el = document.createElement('script'); el.textContent = code + '\n//# sourceURL=odyssea-gallery.js'; document.body.appendChild(el);
       if (typeof GZ === 'undefined') throw Object.assign(new Error('gallery'), { code: 'bad_bin' });
       GL.state = 'open'; wrapGallery();
-      update(); const gi = galIx(S.view); if (gi) renderZone(gi);
+      update(); const gi = galIx(S.view);
+      if (gi) { renderZone(gi);   // the sin's first words wait until the exhibit is open (see setView below)
+        if (ZSIN[gi] && S.sins && !S.met[gi]) { S.met[gi] = true; save(); openTalk(gi, true); } }
     }
     // Open with a key: the cached one, or one fresh from Firebase if the cached one no longer fits gallery.bin.
     let opening = null;
@@ -3146,19 +3149,24 @@ const TEAM = (() => {
     function paint() {
       const g = $('#gGate'); if (!g) return;
       const on = gateOn(); g.hidden = !on; if (!on) return;
-      $('#shg').hidden = true; MAPZ.forEach(z => { const e = $('#gz-' + z.n); if (e) e.hidden = true; });
+      MAPZ.forEach(z => { const e = $('#gz-' + z.n); if (e) e.hidden = true; });
       const body = $('#gGateBody');
       if (GL.state === 'locked' && !busy && inTeam() && P.tpass && tried !== P.tpass) setTimeout(team, 0);
       if (GL.state === 'opening' || busy) { body.innerHTML = '<p class="prompt">Opening the gallery…</p>'; return; }
-      body.innerHTML = '<p class="prompt">Part two of the trail is in the Singapore History Gallery. Enter your gallery code to go in.</p>'
+      body.innerHTML = '<p class="prompt">The seven exhibits are part two of the trail. Enter your gallery code to open them.</p>'
         + '<p class="small">' + (inTeam() ? 'One code opens the gallery for your whole team, on up to 4 phones. ' : '') + 'A code works for 30 days from the day it is first used.</p>'
         + '<div class="row"><input class="ans" id="gCode" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="ABCD-EFGH" aria-label="Gallery code"><button class="btn" type="button" data-tact="gopen">Open the gallery</button></div>'
         + '<p class="fb' + (err ? ' bad' : '') + '" aria-live="polite">' + esc(err) + '</p>'
-        + '<p><button class="link" type="button" data-tact="gback">Back to the last seal</button></p>';
+        + '<p><button class="link" type="button" data-tact="gback">Back to the gallery map</button></p>';
     }
     if (has) {
       $('#shg').insertAdjacentHTML('afterend', '<section class="stage gate-v" id="gGate" hidden tabindex="-1"><div class="col"><div class="gp gate-card"><p class="gp-k">The Singapore History Gallery</p><h3>Your gallery code</h3><div id="gGateBody"></div></div></div></section>');
       const _sv = showView; showView = function () { _sv.apply(this, arguments); paint(); };
+      // While shut, tapping an exhibit shows the gate only: the exhibit is not marked visited and its sin does not speak yet.
+      const _set = setView; setView = function (v) {
+        if (GL.state === 'open' || !galIx(v) || !viewOk(v)) return _set.apply(this, arguments);
+        S.view = v; save(); update(); window.scrollTo(0, 0); const g = $('#gGate'); if (g) g.focus({ preventScroll: true });
+      };
     }
     const go = () => { const v = $('#gCode') ? $('#gCode').value : ''; if (!normalPass(v)) { err = MSG.pass_bad; paint(); const i = $('#gCode'); if (i) { i.value = v; i.focus(); } return; } redeem(v); };
     const normalPass = v => /^[A-HJ-NP-Z2-9]{8}$/.test(String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/I/g, '1'));
@@ -3203,7 +3211,7 @@ const TEAM = (() => {
     document.addEventListener('click', e => {
       const b = e.target.closest('[data-tact]'); if (!b) return; const a = b.dataset.tact;
       if (a === 'gopen') go();
-      if (a === 'gback') setView('s4');
+      if (a === 'gback') setView('shg');
       if (a.slice(0, 2) === 'ad') adAct(a, b);
     });
     document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'gCode') go(); });

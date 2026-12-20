@@ -331,8 +331,11 @@ async def main():
 
         # ---------- T7: gallery ----------
         for pg in (A, B, C):
-            await cover(pg); await ev(pg, "adminSkip(); setView('shg')"); await wait(pg, 500)
-        check('T7 the gallery is shut: the gate takes the place of the History Gallery', await A.is_visible('#gGate') and not await A.is_visible('#shg') and await ev(A, "TEAM.lock.state") == 'locked')
+            await cover(pg); await ev(pg, "adminSkip(); setView('g1')"); await wait(pg, 500)
+        check('T7 the gallery is shut: the gate takes the place of an exhibit', await A.is_visible('#gGate') and not await A.is_visible('#gz-1') and await ev(A, "TEAM.lock.state") == 'locked')
+        await ev(A, "setView('shg')"); await wait(A, 300)
+        check('T7 the gallery map itself stays open', await A.is_visible('#shg') and not await A.is_visible('#gGate'))
+        await ev(A, "setView('g3')"); await wait(A, 300)
         await A.screenshot(path=str(SHOTS / '20-gate.png'))
         await A.fill('#gCode', 'ABCD'); await A.click('[data-tact="gopen"]'); await wait(A, 200)
         check('T7 a malformed code is refused on the phone', 'looks like ABCD-EFGH' in await A.inner_text('#gGate'))
@@ -481,7 +484,7 @@ async def main():
 
         # ---------- T12: gallery codes for solo players, one phone per solo code, expiry, offline ----------
         S2 = await phone('S2'); await S2.fill('#teSoloName', 'Sol'); await S2.click('[data-tact="solo"]'); await wait(S2)
-        await cover(S2); await ev(S2, "adminSkip(); setView('shg')"); await wait(S2, 400)
+        await cover(S2); await ev(S2, "adminSkip(); setView('g1')"); await wait(S2, 400)
         await S2.fill('#gCode', codes[0]); await S2.click('[data-tact="gopen"]'); await wait(S2, 800)
         check('T12 another team’s code is refused for a solo player', 'another team' in await S2.inner_text('#gGate'))
         await S2.fill('#gCode', codes[1]); await S2.click('[data-tact="gopen"]'); await S2.wait_for_function("TEAM.lock.state === 'open'", timeout=8000)
@@ -491,7 +494,7 @@ async def main():
         await ev(S2, "setView('g2')"); await wait(S2, 500)
         check('T12 the gallery opens again offline, from this phone’s saved key', await ev(S2, "TEAM.lock.state") == 'open' and await S2.locator('#gzb-2 .gp').count() > 0)
         S3 = await phone('S3'); await S3.fill('#teSoloName', 'Tri'); await S3.click('[data-tact="solo"]'); await wait(S3)
-        await cover(S3); await ev(S3, "adminSkip(); setView('shg')"); await wait(S3, 400)
+        await cover(S3); await ev(S3, "adminSkip(); setView('g1')"); await wait(S3, 400)
         await S3.fill('#gCode', codes[1]); await S3.click('[data-tact="gopen"]'); await wait(S3, 800)
         check('T12 a solo code works on one phone only', 'another phone' in await S3.inner_text('#gGate'))
         DOCS['codes/' + codes[2]]['data'].update({'team': '', 'first': now() - 31 * DAY, 'uids': ['uidX']})
